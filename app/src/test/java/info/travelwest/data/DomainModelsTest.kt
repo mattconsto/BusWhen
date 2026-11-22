@@ -1,0 +1,96 @@
+package info.travelwest.data
+
+import info.travelwest.data.model.ArrivalEntity
+import info.travelwest.data.model.toInfo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+class DomainModelsTest {
+    private val scheduled = 1_000_000L
+    private val now = 970_000L // 30 s before schedule
+
+    @Test
+    fun onTimeBusIsNotLate() {
+        val entity = ArrivalEntity(
+            stopCode = "S", lineName = "39", headsign = "Bristol",
+            scheduledEpochMs = scheduled, expectedEpochMs = scheduled + 5_000L,
+            vehicleId = "V", fetchedAt = now,
+        )
+        val info = entity.toInfo(now)
+        assertFalse(info.isLate)
+        assertTrue(info.isDue)
+        assertEquals(0, info.countdownMinutes)
+    }
+
+    @Test
+    fun busMoreThanOneMinuteLateIsFlagged() {
+        val entity = ArrivalEntity(
+            stopCode = "S", lineName = "U3", headsign = "Bath",
+            scheduledEpochMs = scheduled, expectedEpochMs = scheduled + 125_000L,
+            vehicleId = "V", fetchedAt = now,
+        )
+        val info = entity.toInfo(now)
+        assertTrue(info.isLate)
+    }
+
+    @Test
+    fun expectedTimeFallsBackToScheduleForCountdown() {
+        val entity = ArrivalEntity(
+            stopCode = "S", lineName = "A4", headsign = "Airport",
+            scheduledEpochMs = scheduled, expectedEpochMs = null,
+            vehicleId = null, fetchedAt = now,
+        )
+        val info = entity.toInfo(now)
+        assertFalse(info.isLate)
+        assertTrue(info.isDue)
+        assertEquals(0, info.countdownMinutes)
+    }
+
+    @Test
+    fun noTimestampsProducesSafeCountdown() {
+        val entity = ArrivalEntity(
+            stopCode = "S", lineName = "U1", headsign = "City Centre",
+            scheduledEpochMs = null, expectedEpochMs = null,
+            vehicleId = "V", fetchedAt = now,
+        )
+        val info = entity.toInfo(now)
+        assertEquals(false, info.hasTime)
+        assertEquals("—", info.countdownText)
+        assertEquals(0, info.countdownMinutes)
+    }
+
+    @Test
+    fun countdownShowsMinutesUntilFortyFiveThenAbsoluteTime() {
+        val formatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+        val withinLimit = ArrivalEntity(
+            stopCode = "S", lineName = "1", headsign = "Test",
+            scheduledEpochMs = now + 45 * 60_000L, expectedEpochMs = null,
+            vehicleId = "V", fetchedAt = now,
+        ).toInfo(now)
+        assertEquals("45 min", withinLimit.countdownText)
+
+        val beyondLimit = ArrivalEntity(
+            stopCode = "S", lineName = "1", headsign = "Test",
+            scheduledEpochMs = now + 46 * 60_000L, expectedEpochMs = null,
+            vehicleId = "V", fetchedAt = now,
+        ).toInfo(now)
+        assertEquals(formatter.format(Instant.ofEpochMilli(now + 46 * 60_000L)), beyondLimit.countdownText)
+    }
+
+    @Test
+    fun nearArrivalIsDue() {
+        val entity = ArrivalEntity(
+            stopCode = "S", lineName = "39", headsign = "Bristol",
+            scheduledEpochMs = now + 20_000L, expectedEpochMs = now + 20_000L,
+            vehicleId = "V", fetchedAt = now,
+        )
+        val info = entity.toInfo(now)
+        assertTrue(info.isDue)
+        assertEquals(0, info.countdownMinutes)
+    }
+}

@@ -1,0 +1,259 @@
+package info.travelwest.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import info.travelwest.data.api.formatRelativeTime
+import info.travelwest.data.local.AppColorTheme
+import info.travelwest.data.local.NaptanInterval
+import info.travelwest.ui.MainViewModel
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsState()
+    val lastSync by viewModel.lastNaptanSyncEpoch.collectAsState(initial = null)
+    val appColorTheme by viewModel.appColorTheme.collectAsState()
+    val naptanInterval by viewModel.naptanInterval.collectAsState()
+    val maxStops by viewModel.maxStopsOnMap.collectAsState()
+    val refreshMinutes by viewModel.arrivalRefreshMinutes.collectAsState()
+    val showTerminatingBuses by viewModel.showTerminatingBuses.collectAsState()
+    val showCancelledBuses by viewModel.showCancelledBuses.collectAsState()
+
+    var intervalSlider by remember { mutableFloatStateOf(naptanInterval.ordinal.toFloat()) }
+    LaunchedEffect(naptanInterval) { intervalSlider = naptanInterval.ordinal.toFloat() }
+
+    var maxStopsSlider by remember { mutableFloatStateOf(maxStops.toFloat()) }
+    LaunchedEffect(maxStops) { maxStopsSlider = maxStops.toFloat() }
+
+    var refreshSlider by remember { mutableFloatStateOf(refreshMinutes.toFloat()) }
+    LaunchedEffect(refreshMinutes) { refreshSlider = refreshMinutes.toFloat() }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Colour theme", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Changes the app colours and the palette used to colour-code bus lines.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppColorTheme.entries.forEach { option ->
+                        val isSelected = appColorTheme == option
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(64.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.setAppColorTheme(option) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            border = if (isSelected) {
+                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = Color(option.primaryLight),
+                                ) {}
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Stop data", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "The bus stop list is bundled with the app and can be checked for changes automatically.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Last checked: ${formatRelativeTime(lastSync)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { viewModel.syncNaptanNow() }) {
+                    Text("Check for stop data updates")
+                }
+                state.statusMessage?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(text = it, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Check frequency: ${naptanInterval.label}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Slider(
+                    value = intervalSlider,
+                    onValueChange = { intervalSlider = it },
+                    onValueChangeFinished = {
+                        viewModel.setNaptanInterval(NaptanInterval.entries[intervalSlider.roundToInt().coerceIn(0, 4)])
+                    },
+                    valueRange = 0f..4f,
+                    steps = 3,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    NaptanInterval.entries.forEach {
+                        Text(it.label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Map", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Maximum bus stops on screen: ${maxStopsSlider.roundToInt()}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Favourite stops are always shown; when there are more stops in view than this limit, the rest are sampled.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Slider(
+                    value = maxStopsSlider,
+                    onValueChange = { maxStopsSlider = it },
+                    onValueChangeFinished = { viewModel.setMaxStopsOnMap(maxStopsSlider.roundToInt()) },
+                    valueRange = 100f..2000f,
+                    steps = 18,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("100", style = MaterialTheme.typography.labelSmall)
+                    Text("2000", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Arrivals", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Refresh arrivals: ${if (refreshSlider.roundToInt() == 0) "Never" else "${refreshSlider.roundToInt()} min"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Slider(
+                    value = refreshSlider,
+                    onValueChange = { refreshSlider = it },
+                    onValueChangeFinished = { viewModel.setArrivalRefreshMinutes(refreshSlider.roundToInt()) },
+                    valueRange = 0f..60f,
+                    steps = 59,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Never", style = MaterialTheme.typography.labelSmall)
+                    Text("60 min", style = MaterialTheme.typography.labelSmall)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.setShowCancelledBuses(!showCancelledBuses) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = showCancelledBuses,
+                        onCheckedChange = null,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(text = "Show cancelled buses", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Buses that disappear from the live feed before their scheduled time.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.setShowTerminatingBuses(!showTerminatingBuses) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = showTerminatingBuses,
+                        onCheckedChange = null,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(text = "Show buses which terminate here", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Buses with no departure time are ending their route at this stop.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "Map tiles © OpenStreetMap contributors. The map centres on your location when permission is granted.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
