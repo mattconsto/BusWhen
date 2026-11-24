@@ -1,5 +1,6 @@
 package info.travelwest
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,12 +18,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -30,25 +32,33 @@ import androidx.navigation.compose.rememberNavController
 import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.screens.FavouritesScreen
 import info.travelwest.ui.screens.MapScreen
+import info.travelwest.ui.screens.NaptanAreasScreen
 import info.travelwest.ui.screens.SettingsScreen
 import info.travelwest.ui.screens.StopDetailScreen
 import info.travelwest.ui.theme.TravelWestTheme
 
 class MainActivity : ComponentActivity() {
+    /** Pair of stop code and a request id so repeated taps on the same stop still navigate. */
+    private val incomingStop = MutableStateFlow<Pair<String, Long>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val initialStopCode = intent?.getStringExtra(EXTRA_STOP_CODE)
+        acceptIntent(intent)
         setContent {
             TravelWestTheme {
                 val viewModel: MainViewModel = viewModel()
                 val navController = rememberNavController()
                 // Always start at the map so the stop screen has a destination to pop back to,
                 // including when the app was opened from the widget.
-                var consumedInitialStop by remember { mutableStateOf(false) }
+                val stopRequest by incomingStop.collectAsState()
                 NavHost(navController = navController, startDestination = "main") {
                     composable("main") {
-                        MainScaffold(viewModel) { code -> navController.navigate("stop/$code") }
+                        MainScaffold(
+                            viewModel = viewModel,
+                            onOpenStop = { code -> navController.navigate("stop/$code") },
+                            onOpenNaptanAreas = { navController.navigate("naptan_areas") },
+                        )
                     }
                     composable("stop/{code}") { entry ->
                         val code = entry.arguments?.getString("code").orEmpty()
@@ -56,17 +66,42 @@ class MainActivity : ComponentActivity() {
                             stopCode = code,
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
+                            onOpenStop = { code ->
+                                navController.navigate("stop/$code") {
+                                    popUpTo("main") { inclusive = false }
+                                }
+                            },
+                        )
+                    }
+                    composable("naptan_areas") {
+                        NaptanAreasScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                 }
-                LaunchedEffect(initialStopCode) {
-                    if (!consumedInitialStop && !initialStopCode.isNullOrBlank()) {
-                        consumedInitialStop = true
-                        navController.navigate("stop/$initialStopCode")
+                LaunchedEffect(stopRequest) {
+                    stopRequest?.let { (code, _) ->
+                        incomingStop.value = null
+                        navController.navigate("stop/$code") {
+                            popUpTo("main") { inclusive = false }
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTop reuses this activity when the widget is tapped while it is in the background.
+        acceptIntent(intent)
+    }
+
+    private fun acceptIntent(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_STOP_CODE)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { incomingStop.value = it to System.currentTimeMillis() }
     }
 
     companion object {
@@ -78,6 +113,7 @@ class MainActivity : ComponentActivity() {
 private fun MainScaffold(
     viewModel: MainViewModel,
     onOpenStop: (String) -> Unit,
+    onOpenNaptanAreas: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     Scaffold(
@@ -108,7 +144,11 @@ private fun MainScaffold(
         when (selectedTab) {
             0 -> MapScreen(viewModel, onOpenStop, Modifier.padding(padding))
             1 -> FavouritesScreen(viewModel, onOpenStop, Modifier.padding(padding))
-            2 -> SettingsScreen(viewModel, Modifier.padding(padding))
+            2 -> SettingsScreen(
+                viewModel = viewModel,
+                onOpenNaptanAreas = onOpenNaptanAreas,
+                modifier = Modifier.padding(padding),
+            )
         }
     }
 }

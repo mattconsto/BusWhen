@@ -1,11 +1,13 @@
 package info.travelwest.data.model
 
 import info.travelwest.AppConstants
+import info.travelwest.ui.util.abbreviatePlaceName
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val arrivalTimeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+private val arrivalTimeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
+private val widgetTimeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
 
 /** UI-ready arrival with countdown and lateness already resolved against [now]. */
 data class ArrivalInfo(
@@ -19,20 +21,30 @@ data class ArrivalInfo(
     val countdownMinutes: Int,
     val terminatesHere: Boolean = false,
     val isCancelled: Boolean = false,
+    /** From the published timetable rather than a live prediction. */
+    val isTimetabled: Boolean = false,
+    val operator: String? = null,
 ) {
     /** True when the feed supplied at least one usable timestamp for this arrival. */
     val hasTime: Boolean get() = scheduledEpochMs != null || expectedEpochMs != null
 
     /** Headsign as shown in the arrivals board, with the terminator marker when applicable. */
     val displayHeadsign: String
-        get() = if (terminatesHere) "$headsign · Terminates Here" else headsign
+        get() {
+            val base = headsign.ifBlank { if (isTimetabled) "Timetabled Bus" else "" }
+            return if (terminatesHere) "$base · Terminates Here" else base
+        }
 
-    /** Compact text used by the widget, e.g. "39  Keynsham & Bristol  3 min". */
+    /** Widget text uses absolute times only, e.g. "39  Keynsham & Bristol  17:42". */
     val widgetLabel: String
         get() = buildString {
             append(lineName.ifBlank { "?" }).append("  ")
-            if (headsign.isNotBlank()) append(headsign).append("  ")
-            append(countdownText)
+            val label = headsign.ifBlank { if (isTimetabled) "Timetabled" else "" }
+            if (label.isNotBlank()) append(abbreviatePlaceName(label)).append("  ")
+            append(
+                if (isCancelled) "Cancelled"
+                else countdownTargetEpochMs?.let { widgetTimeFormat.format(Instant.ofEpochMilli(it)) } ?: "—",
+            )
         }
 
     /** Timestamp the countdown is based on (live prediction when available). */
@@ -57,8 +69,8 @@ data class ArrivalInfo(
 /** Builds [ArrivalInfo] from a cached entity. Kept pure so it is unit-testable. */
 fun ArrivalEntity.toInfo(now: Long): ArrivalInfo {
     val target = expectedEpochMs ?: scheduledEpochMs
-    val due = target != null && target - now < 60_000
-    val minutes = if (target == null || due) 0 else (((target - now) + 59_999) / 60_000).toInt().coerceAtLeast(0)
+    val due = target != null && target - now < AppConstants.DUE_THRESHOLD_MS
+    val minutes = if (target == null || due) 0 else (((target - now) + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(0)
     val late = expectedEpochMs != null && scheduledEpochMs != null &&
         (expectedEpochMs - scheduledEpochMs) > AppConstants.LATE_THRESHOLD_MS
     return ArrivalInfo(
@@ -78,8 +90,8 @@ fun ArrivalEntity.toInfo(now: Long): ArrivalInfo {
 /** Recalculates a countdown from stored timestamps without touching the network. */
 fun ArrivalInfo.withNow(now: Long): ArrivalInfo {
     val diff = countdownTargetEpochMs?.let { it - now }
-    val due = diff != null && diff < 60_000
-    val minutes = if (diff == null || due) 0 else ((diff + 59_999) / 60_000).toInt().coerceAtLeast(0)
+    val due = diff != null && diff < AppConstants.DUE_THRESHOLD_MS
+    val minutes = if (diff == null || due) 0 else ((diff + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(0)
     return copy(isDue = due, countdownMinutes = minutes)
 }
 
@@ -89,6 +101,18 @@ fun vehiclesByLine(arrivals: List<ArrivalInfo>): Map<String, List<String>> =
         .filter { it.lineName.isNotBlank() && !it.vehicleId.isNullOrBlank() && !it.isCancelled }
         .groupBy({ it.lineName }, { it.vehicleId!! })
         .mapValues { entry -> entry.value.distinct() }
+
+/**
+ * Latest timestamp among live predictions only. Timetable rows must never count:
+ * doing so filters the timetable past itself and makes rows alternate on each refresh.
+ */
+fun latestLiveEpoch(arrivals: List<ArrivalInfo>): Long? =
+    arrivals
+        .filterNot { it.isTimetabled }
+        .mapNotNull { arrival ->
+            listOfNotNull(arrival.scheduledEpochMs, arrival.expectedEpochMs).maxOrNull()
+        }
+        .maxOrNull()
 
 data class StopArrivals(
     val stopName: String,

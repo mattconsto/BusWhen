@@ -41,6 +41,15 @@ data class ArrivalEntity(
     val cancelled: Boolean = false,
 )
 
+/** A timetabled departure, persisted so widgets can show them alongside live times. */
+@Entity(tableName = "timetabled_arrivals", primaryKeys = ["stopCode", "lineName", "scheduledEpochMs"])
+data class TimetabledArrivalEntity(
+    val stopCode: String,
+    val lineName: String,
+    val scheduledEpochMs: Long,
+    val headsign: String = "",
+)
+
 /** The line notice returned alongside a stop's RTI feed. */
 @Entity(tableName = "stop_notices", primaryKeys = ["stopCode"])
 data class StopNoticeEntity(
@@ -49,8 +58,3 @@ data class StopNoticeEntity(
     val fetchedAt: Long,
 )
 
-@Entity(tableName = "meta", primaryKeys = ["key"])
-data class MetaEntity(
-    val key: String,
-    val value: String,
-)

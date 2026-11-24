@@ -21,6 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import info.travelwest.AppConstants
 import info.travelwest.data.api.formatRelativeTime
 import info.travelwest.data.local.AppColorTheme
 import info.travelwest.data.local.NaptanInterval
@@ -43,6 +46,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
+    onOpenNaptanAreas: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -53,6 +57,7 @@ fun SettingsScreen(
     val refreshMinutes by viewModel.arrivalRefreshMinutes.collectAsState()
     val showTerminatingBuses by viewModel.showTerminatingBuses.collectAsState()
     val showCancelledBuses by viewModel.showCancelledBuses.collectAsState()
+    val pendingBytes by viewModel.pendingLargeDownloadBytes.collectAsState()
 
     var intervalSlider by remember { mutableFloatStateOf(naptanInterval.ordinal.toFloat()) }
     LaunchedEffect(naptanInterval) { intervalSlider = naptanInterval.ordinal.toFloat() }
@@ -134,8 +139,20 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { viewModel.syncNaptanNow() }) {
-                    Text("Check for stop data updates")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { viewModel.syncNaptanNow() },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Check for stop data updates")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    androidx.compose.material3.IconButton(onClick = onOpenNaptanAreas) {
+                        androidx.compose.material3.Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Default.Place,
+                            contentDescription = "Choose stop data regions",
+                        )
+                    }
                 }
                 state.statusMessage?.let {
                     Spacer(Modifier.height(8.dp))
@@ -179,12 +196,12 @@ fun SettingsScreen(
                     value = maxStopsSlider,
                     onValueChange = { maxStopsSlider = it },
                     onValueChangeFinished = { viewModel.setMaxStopsOnMap(maxStopsSlider.roundToInt()) },
-                    valueRange = 100f..2000f,
+                    valueRange = AppConstants.MIN_STOPS_ON_MAP.toFloat()..AppConstants.MAX_STOPS_ON_MAP.toFloat(),
                     steps = 18,
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("100", style = MaterialTheme.typography.labelSmall)
-                    Text("2000", style = MaterialTheme.typography.labelSmall)
+                    Text(AppConstants.MIN_STOPS_ON_MAP.toString(), style = MaterialTheme.typography.labelSmall)
+                    Text(AppConstants.MAX_STOPS_ON_MAP.toString(), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -206,7 +223,7 @@ fun SettingsScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Never", style = MaterialTheme.typography.labelSmall)
-                    Text("60 min", style = MaterialTheme.typography.labelSmall)
+                    Text("${AppConstants.MAX_ARRIVAL_REFRESH_MINUTES} min", style = MaterialTheme.typography.labelSmall)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -255,5 +272,28 @@ fun SettingsScreen(
             text = "Map tiles © OpenStreetMap contributors. The map centres on your location when permission is granted.",
             style = MaterialTheme.typography.bodySmall,
         )
+
+        pendingBytes?.let { bytes ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.dismissLargeNaptanDownload() },
+                title = { Text("Large stop data download") },
+                text = {
+                    Text(
+                        "The selected regions produce a stop data file of about " +
+                            "${"%.1f".format(bytes / (1024f * 1024f))} MB. Download it anyway?",
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.confirmLargeNaptanDownload() }) {
+                        Text("Download")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.dismissLargeNaptanDownload() }) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
     }
 }

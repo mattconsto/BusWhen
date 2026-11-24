@@ -1,6 +1,7 @@
 package info.travelwest.data.local
 
 import android.content.Context
+import info.travelwest.AppConstants
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,6 +14,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Selectable colour theme for the app UI and the bus-line colour palette. */
 enum class AppColorTheme(
@@ -78,14 +81,34 @@ private val Context.appDataStore: DataStore<Preferences> by preferencesDataStore
 
 /** App-level settings: NaPTAN sync state. */
 class AppPreferences(private val context: Context) {
+    val naptanAreas: Flow<String> = context.appDataStore.data.map { prefs ->
+        prefs[KEY_NAPTAN_AREAS] ?: info.travelwest.AppConstants.DEFAULT_NAPTAN_AREAS
+    }
+
+    suspend fun getNaptanAreasOnce(): String = naptanAreas.first()
+
+    suspend fun setNaptanAreas(areas: String) {
+        context.appDataStore.edit { it[KEY_NAPTAN_AREAS] = areas }
+    }
+
+    val pendingLargeDownloadBytes: Flow<Long?> = context.appDataStore.data.map { prefs ->
+        prefs[KEY_PENDING_LARGE_DOWNLOAD]
+    }
+
+    suspend fun setPendingLargeDownload(bytes: Long) {
+        context.appDataStore.edit { it[KEY_PENDING_LARGE_DOWNLOAD] = bytes }
+    }
+
+    suspend fun clearPendingLargeDownload() {
+        context.appDataStore.edit { it.remove(KEY_PENDING_LARGE_DOWNLOAD) }
+    }
+
     val naptanHash: Flow<String?> = context.appDataStore.data.map { it[KEY_NAPTAN_HASH] }
     val naptanImported: Flow<Boolean> = context.appDataStore.data.map { it[KEY_NAPTAN_IMPORTED] ?: false }
     val lastNaptanSyncEpoch: Flow<Long?> = context.appDataStore.data.map { it[KEY_LAST_SYNC] }
 
     suspend fun getNaptanHashOnce(): String? = naptanHash.first()
     suspend fun isNaptanImported(): Boolean = naptanImported.first()
-    suspend fun getLastNaptanSyncOnce(): Long? = lastNaptanSyncEpoch.first()
-
     val lastWidgetDataRefreshEpoch: Flow<Long?> = context.appDataStore.data.map { prefs ->
         prefs[KEY_LAST_WIDGET_REFRESH]
     }
@@ -94,6 +117,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setLastWidgetDataRefresh(epochMs: Long) {
         context.appDataStore.edit { it[KEY_LAST_WIDGET_REFRESH] = epochMs }
+    }
+
+    private val widgetActionToken: Flow<String> = context.appDataStore.data.map { prefs ->
+        prefs[KEY_WIDGET_ACTION_TOKEN].orEmpty()
     }
 
     val showCancelledBuses: Flow<Boolean> = context.appDataStore.data.map { prefs ->
@@ -110,26 +137,34 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_SHOW_TERMINATING] ?: false
     }
 
+    suspend fun getShowTerminatingBusesOnce(): Boolean = showTerminatingBuses.first()
+
     suspend fun setShowTerminatingBuses(show: Boolean) {
         context.appDataStore.edit { it[KEY_SHOW_TERMINATING] = show }
     }
 
     /** Fraction of the stop screen given to the arrivals board (0.2..0.8), shared by all stops. */
     val stopPanelSplit: Flow<Float> = context.appDataStore.data.map { prefs ->
-        (prefs[KEY_STOP_PANEL_SPLIT] ?: DEFAULT_STOP_PANEL_SPLIT).coerceIn(0.2f, 0.8f)
+        (prefs[KEY_STOP_PANEL_SPLIT] ?: DEFAULT_STOP_PANEL_SPLIT).coerceIn(AppConstants.MIN_STOP_PANEL_SPLIT, AppConstants.MAX_STOP_PANEL_SPLIT)
     }
 
-    suspend fun getStopPanelSplitOnce(): Float = stopPanelSplit.first()
+    /** Secret included in our own widget broadcasts so other apps cannot spoof them. */
+    suspend fun getOrCreateWidgetActionToken(): String = tokenMutex.withLock {
+        val existing = widgetActionToken.first()
+        if (existing.isNotBlank()) existing else {
+            val token = java.util.UUID.randomUUID().toString()
+            context.appDataStore.edit { it[KEY_WIDGET_ACTION_TOKEN] = token }
+            token
+        }
+    }
 
     suspend fun setStopPanelSplit(value: Float) {
-        context.appDataStore.edit { it[KEY_STOP_PANEL_SPLIT] = value.coerceIn(0.2f, 0.8f) }
+        context.appDataStore.edit { it[KEY_STOP_PANEL_SPLIT] = value.coerceIn(AppConstants.MIN_STOP_PANEL_SPLIT, AppConstants.MAX_STOP_PANEL_SPLIT) }
     }
 
     val appColorTheme: Flow<AppColorTheme> = context.appDataStore.data.map { prefs ->
         AppColorTheme.fromKey(prefs[KEY_APP_THEME])
     }
-
-    suspend fun getAppColorThemeOnce(): AppColorTheme = appColorTheme.first()
 
     suspend fun setAppColorTheme(theme: AppColorTheme) {
         context.appDataStore.edit { it[KEY_APP_THEME] = theme.key }
@@ -163,7 +198,9 @@ class AppPreferences(private val context: Context) {
     suspend fun getArrivalRefreshMinutesOnce(): Int = arrivalRefreshMinutes.first()
 
     suspend fun setArrivalRefreshMinutes(minutes: Int) {
-        context.appDataStore.edit { it[KEY_ARRIVAL_REFRESH] = minutes.coerceIn(0, 60) }
+        context.appDataStore.edit {
+            it[KEY_ARRIVAL_REFRESH] = minutes.coerceIn(0, AppConstants.MAX_ARRIVAL_REFRESH_MINUTES)
+        }
     }
 
     suspend fun setNaptanState(hash: String, imported: Boolean, epochMs: Long) {
@@ -175,16 +212,22 @@ class AppPreferences(private val context: Context) {
     }
 
     private companion object {
+        /** Shared across instances; a stale token would silently break widget alarms. */
+        private val tokenMutex = Mutex()
+
         const val DEFAULT_STOP_PANEL_SPLIT = 0.5f
-        const val DEFAULT_MAX_STOPS = 1000
-        const val MIN_MAX_STOPS = 100
-        const val MAX_MAX_STOPS = 2000
+        const val DEFAULT_MAX_STOPS = AppConstants.DEFAULT_STOPS_ON_MAP
+        const val MIN_MAX_STOPS = AppConstants.MIN_STOPS_ON_MAP
+        const val MAX_MAX_STOPS = AppConstants.MAX_STOPS_ON_MAP
         const val DEFAULT_ARRIVAL_REFRESH_MINUTES = 5
 
+        val KEY_NAPTAN_AREAS = stringPreferencesKey("naptan_areas")
+        val KEY_PENDING_LARGE_DOWNLOAD = longPreferencesKey("pending_large_download_bytes")
         val KEY_NAPTAN_HASH = stringPreferencesKey("naptan_hash")
         val KEY_NAPTAN_IMPORTED = booleanPreferencesKey("naptan_imported")
         val KEY_LAST_SYNC = longPreferencesKey("last_naptan_sync")
         val KEY_LAST_WIDGET_REFRESH = longPreferencesKey("last_widget_data_refresh")
+        val KEY_WIDGET_ACTION_TOKEN = stringPreferencesKey("widget_action_token")
         val KEY_SHOW_CANCELLED = booleanPreferencesKey("show_cancelled_buses")
         val KEY_SHOW_TERMINATING = booleanPreferencesKey("show_terminating_buses")
         val KEY_STOP_PANEL_SPLIT = floatPreferencesKey("stop_panel_split")
@@ -225,17 +268,25 @@ class WidgetPreferences(private val context: Context) {
         context.widgetDataStore.edit { it[intPreferencesKey(indexKey(appWidgetId))] = index }
     }
 
+    fun loopForWidget(appWidgetId: Int): Flow<Boolean> = context.widgetDataStore.data.map { prefs ->
+        prefs[booleanPreferencesKey(loopKey(appWidgetId))] ?: true
+    }
+
+    suspend fun getLoopForWidget(appWidgetId: Int): Boolean = loopForWidget(appWidgetId).first()
+
     suspend fun saveWidgetConfig(
         appWidgetId: Int,
         stopIds: List<String>,
         colorMode: String,
         opacity: Int,
+        loop: Boolean = true,
         index: Int = 0,
     ) {
         context.widgetDataStore.edit {
             it[stringPreferencesKey(stopsKey(appWidgetId))] = stopIds.joinToString(",")
             it[stringPreferencesKey(colorKey(appWidgetId))] = colorMode
             it[intPreferencesKey(opacityKey(appWidgetId))] = opacity
+            it[booleanPreferencesKey(loopKey(appWidgetId))] = loop
             it[intPreferencesKey(indexKey(appWidgetId))] = index
         }
     }
@@ -245,6 +296,7 @@ class WidgetPreferences(private val context: Context) {
             it.remove(stringPreferencesKey(stopsKey(appWidgetId)))
             it.remove(stringPreferencesKey(colorKey(appWidgetId)))
             it.remove(intPreferencesKey(opacityKey(appWidgetId)))
+            it.remove(booleanPreferencesKey(loopKey(appWidgetId)))
             it.remove(intPreferencesKey(indexKey(appWidgetId)))
         }
     }
@@ -252,5 +304,6 @@ class WidgetPreferences(private val context: Context) {
     private fun stopsKey(id: Int) = "widget_stops_$id"
     private fun colorKey(id: Int) = "widget_color_$id"
     private fun opacityKey(id: Int) = "widget_opacity_$id"
+    private fun loopKey(id: Int) = "widget_loop_$id"
     private fun indexKey(id: Int) = "widget_index_$id"
 }

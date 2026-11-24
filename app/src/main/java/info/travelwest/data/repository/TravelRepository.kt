@@ -1,9 +1,13 @@
 package info.travelwest.data.repository
 
 import android.content.Context
+import android.net.Uri
 import info.travelwest.AppConstants
 import info.travelwest.data.api.NaptanParser
+import info.travelwest.data.api.RouteApiService
+import info.travelwest.data.api.TimetableApiService
 import info.travelwest.data.api.TravelWestService
+import info.travelwest.data.api.decodePolyline
 import info.travelwest.data.api.parseFirstIsoTime
 import info.travelwest.data.api.parseIsoTime
 import info.travelwest.data.local.AppDatabase
@@ -11,17 +15,27 @@ import info.travelwest.data.local.AppPreferences
 import info.travelwest.data.local.FavouriteDao
 import info.travelwest.data.local.StopDao
 import info.travelwest.data.model.ArrivalEntity
+import info.travelwest.data.model.ArrivalInfo
 import info.travelwest.data.model.BusOnMap
 import info.travelwest.data.model.FavouriteStopEntity
+import info.travelwest.data.model.RouteData
+import info.travelwest.data.model.RouteInfo
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopNoticeEntity
 import info.travelwest.data.model.StopPointEntity
+import info.travelwest.data.model.TimetabledArrivalEntity
+import info.travelwest.data.model.stopFamilyName
 import info.travelwest.data.model.toInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.cos
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -29,15 +43,20 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 
-enum class NaptanSyncResult { UPDATED, UNCHANGED }
+enum class NaptanSyncResult { UPDATED, UNCHANGED, NEEDS_CONFIRMATION }
 
 /** Coordinates network feeds, the local cache, and user preferences. */
 class TravelRepository(
     private val context: Context,
     private val database: AppDatabase,
     private val service: TravelWestService,
+    private val routeApi: RouteApiService,
+    private val timetableApi: TimetableApiService,
     private val appPreferences: AppPreferences,
     private val httpClient: OkHttpClient,
 ) {
@@ -56,12 +75,17 @@ class TravelRepository(
             val temp = File(context.cacheDir, "naptan_bundled.xml")
             val digest = MessageDigest.getInstance("SHA-256")
             withContext(Dispatchers.IO) {
-                context.assets.open(AppConstants.NAPTAN_ASSET).use { asset ->
-                    GZIPInputStream(asset).use { gz ->
-                        FileOutputStream(temp).use { out ->
-                            DigestOutputStream(out, digest).use { digestOut ->
-                                gz.copyTo(digestOut)
-                            }
+                val raw = context.assets.open(AppConstants.NAPTAN_ASSET).buffered()
+                raw.mark(2)
+                val first = raw.read()
+                val second = raw.read()
+                raw.reset()
+                val source: java.io.InputStream =
+                    if (first == 0x1f && second == 0x8b) GZIPInputStream(raw) else raw
+                source.use { input ->
+                    FileOutputStream(temp).use { out ->
+                        DigestOutputStream(out, digest).use { digestOut ->
+                            copyWithLimit(input, digestOut)
                         }
                     }
                 }
@@ -74,21 +98,38 @@ class TravelRepository(
         }
     }
 
-    /** Downloads the weekly feed and re-imports only when its checksum changed. */
-    suspend fun syncNaptanFromNetwork(): NaptanSyncResult = importMutex.withLock {
+    /**
+     * Downloads the configured feeds and re-imports only when the checksum changed.
+     * Feeds above [AppConstants.MAX_AUTO_NAPTAN_BYTES] are aborted until the user confirms.
+     */
+    suspend fun syncNaptanFromNetwork(allowLarge: Boolean = false): NaptanSyncResult = importMutex.withLock {
         withContext(Dispatchers.IO) {
+            val areas = appPreferences.getNaptanAreasOnce()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (areas.isEmpty()) error("No ATCO areas selected for the stop data download")
             val temp = File(context.cacheDir, "naptan_download.xml")
             val digest = MessageDigest.getInstance("SHA-256")
-            val request = Request.Builder().url(AppConstants.NAPTAN_URL).build()
+            val request = Request.Builder().url(AppConstants.naptanUrl(areas)).build()
+            var needsConfirmation = false
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("NaPTAN download failed: HTTP ${response.code}")
                 val body = response.body ?: error("Empty NaPTAN response")
+                val length = body.contentLength()
+                if (!allowLarge && length > AppConstants.MAX_AUTO_NAPTAN_BYTES) {
+                    appPreferences.setPendingLargeDownload(length)
+                    needsConfirmation = true
+                    return@use
+                }
+                appPreferences.clearPendingLargeDownload()
                 FileOutputStream(temp).use { out ->
                     DigestOutputStream(out, digest).use { digestOut ->
-                        body.byteStream().use { it.copyTo(digestOut) }
+                        body.byteStream().use { copyWithLimit(it, digestOut) }
                     }
                 }
             }
+            if (needsConfirmation) return@withContext NaptanSyncResult.NEEDS_CONFIRMATION
             val hash = digest.digest().toHex()
             try {
                 if (appPreferences.getNaptanHashOnce() == hash) {
@@ -118,6 +159,34 @@ class TravelRepository(
     suspend fun stop(code: String): StopPointEntity? = withContext(Dispatchers.IO) { stopDao.get(code) }
 
     /**
+     * Nearby stops that are the same place split into directions or bays. Used by the
+     * stop screen's "change direction" action. Includes the current stop.
+     */
+    suspend fun nearbyEquivalentStops(stopCode: String): List<StopPointEntity> =
+        withContext(Dispatchers.IO) {
+            val stop = stopDao.get(stopCode) ?: return@withContext emptyList()
+            val radius = AppConstants.EQUIVALENT_STOP_RADIUS_KM
+            val latDelta = radius / 111.0
+            val lonDelta = radius / (111.0 * cos(Math.toRadians(stop.latitude)).coerceAtLeast(0.05))
+            val family = stopFamilyName(stop)
+            stopDao.inBounds(
+                stop.latitude - latDelta,
+                stop.latitude + latDelta,
+                stop.longitude - lonDelta,
+                stop.longitude + lonDelta,
+                AppConstants.MAX_EQUIVALENT_STOP_CANDIDATES,
+            ).filter { candidate ->
+                stopFamilyName(candidate) == family &&
+                    distanceKm(
+                        stop.latitude,
+                        stop.longitude,
+                        candidate.latitude,
+                        candidate.longitude,
+                    ) <= radius
+            }
+        }
+
+    /**
      * Returns the stops for the current viewport. When more than [limit] stops are visible,
      * every favourite is kept and the remaining slots are filled with a deterministic
      * pseudo-random sample (sorted by AtcoCode hash, so panning does not reshuffle markers).
@@ -141,7 +210,7 @@ class TravelRepository(
             } else {
                 stopDao.favouritesInBounds(minLat, maxLat, minLon, maxLon, favouriteCodes.toList())
             }
-            val candidates = stopDao.inBounds(minLat, maxLat, minLon, maxLon, STOP_SAMPLE_POOL)
+            val candidates = stopDao.inBounds(minLat, maxLat, minLon, maxLon, AppConstants.STOP_SAMPLE_POOL)
             sampleVisibleStops(visibleFavourites, candidates, favouriteCodes, limit)
         }
     }
@@ -152,11 +221,10 @@ class TravelRepository(
 
     suspend fun favouriteStops(): List<StopPointEntity> = withContext(Dispatchers.IO) {
         val codes = favouriteDao.allOnce().map { it.atcoCode }
-        stopDao.byCodes(codes)
-    }
-
-    suspend fun isFavourite(code: String): Boolean = withContext(Dispatchers.IO) {
-        favouriteDao.isFavourite(code)
+        // Room's "IN (:codes)" does not preserve the requested order, so map and
+        // rebuild in the persisted sortOrder sequence.
+        val byCode = stopDao.byCodes(codes).associateBy { it.atcoCode }
+        codes.mapNotNull { byCode[it] }
     }
 
     suspend fun toggleFavourite(code: String): Boolean = withContext(Dispatchers.IO) {
@@ -207,24 +275,63 @@ class TravelRepository(
         val stopName = withContext(Dispatchers.IO) { stopDao.get(stopCode)?.commonName }
             ?: items.firstOrNull()?.stopName?.takeIf { it.isNotBlank() }
             ?: stopCode
-        StopArrivals(stopName, envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() }, finalEntities.map { it.toInfo(now) }, now)
+        // Live board only. Callers compute "last live bus" from this, so including
+        // timetable rows here would filter the whole timetable away on the next refresh.
+        // Timetable rows are added by cachedBoard() when the board is actually displayed.
+        StopArrivals(
+            stopName,
+            envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() },
+            finalEntities.map { it.toInfo(now) },
+            now,
+        )
     }
 
-    fun cachedArrivals(stopCode: String): Flow<List<ArrivalEntity>> = database.arrivalDao().forStop(stopCode)
-
-    fun cachedNotice(stopCode: String): Flow<StopNoticeEntity?> = database.arrivalDao().notice(stopCode)
-
-    /** One-shot cached board used by the widget (never performs network I/O). */
-    suspend fun cachedBoard(stopCode: String): StopArrivals = withContext(Dispatchers.IO) {
-        val dao = database.arrivalDao()
-        val now = System.currentTimeMillis()
-        val entities = dao.forStopOnce(stopCode)
-        val fetchedAt = entities.maxOfOrNull { it.fetchedAt } ?: now
-        val arrivals = entities.map { it.toInfo(now) }
-        val notice = dao.noticeText(stopCode)
-        val name = stopDao.get(stopCode)?.commonName ?: stopCode
-        StopArrivals(name, notice, arrivals, fetchedAt)
+    /**
+     * Persisted timetable rows that are still upcoming. With [todayOnly], rows saved for
+     * a future date in the app are excluded from the widget; if there are none left today
+     * the widget simply shows no timetabled rows.
+     */
+    private suspend fun upcomingTimetabled(
+        stopCode: String,
+        now: Long,
+        todayOnly: Boolean = false,
+    ): List<ArrivalInfo> = withContext(Dispatchers.IO) {
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now()
+        val startOfToday = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endOfToday = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        database.timetabledArrivalDao().forStop(stopCode)
+            .filter { row ->
+                val epoch = row.scheduledEpochMs
+                if (epoch < now) return@filter false
+                !todayOnly || epoch in startOfToday until endOfToday
+            }
+            .map { row ->
+                ArrivalEntity(
+                    stopCode = stopCode,
+                    lineName = row.lineName,
+                    headsign = row.headsign,
+                    scheduledEpochMs = row.scheduledEpochMs,
+                    expectedEpochMs = null,
+                    vehicleId = null,
+                    fetchedAt = now,
+                ).toInfo(now).copy(isTimetabled = true)
+            }
     }
+
+    /** One-shot cached board (never performs network I/O). Widgets pass [todayOnly]. */
+    suspend fun cachedBoard(stopCode: String, todayOnly: Boolean = false): StopArrivals =
+        withContext(Dispatchers.IO) {
+            val dao = database.arrivalDao()
+            val now = System.currentTimeMillis()
+            val entities = dao.forStopOnce(stopCode)
+            val fetchedAt = entities.maxOfOrNull { it.fetchedAt } ?: now
+            val timetabled = upcomingTimetabled(stopCode, now, todayOnly)
+            val arrivals = mergeTimetabledArrivals(entities.map { it.toInfo(now) }, timetabled)
+            val notice = dao.noticeText(stopCode)
+            val name = stopDao.get(stopCode)?.commonName ?: stopCode
+            StopArrivals(name, notice, arrivals, fetchedAt)
+        }
 
     /** Refreshes the cache for the set of stops currently used by widgets. */
     suspend fun refreshWidgetStops(stopCodes: List<String>) {
@@ -265,7 +372,9 @@ class TravelRepository(
                     line = line,
                     atcoCode = stopCode,
                     filterByVehicle = 1,
-                    vehicles = ids.joinToString(","),
+                    // The Retrofit parameter is pre-encoded, so escape each feed-supplied ID
+                    // to prevent it from injecting extra query parameters.
+                    vehicles = ids.joinToString(",") { Uri.encode(it) },
                     stopsAtcoCodes = "",
                     multipleDirections = 0,
                 )
@@ -289,6 +398,241 @@ class TravelRepository(
             }
         }
     }
+
+    /**
+     * Loads the scheduled routes through [stopCode], their remaining stops and geometry.
+     * Every call is optional: any failure simply leaves that route out.
+     */
+    suspend fun getRouteData(stopCode: String): RouteData = withContext(Dispatchers.IO) {
+        val stopService = runCatching<info.travelwest.data.model.StopServiceDto?> {
+            routeApi.getStopServices(stopCode).stops.firstOrNull()
+        }.getOrNull()
+        val services = stopService
+            ?.services_list
+            ?.split(';')
+            ?.mapNotNull { part ->
+                val bits = part.split(',')
+                if (bits.size >= 2 && bits[0].isNotBlank()) bits[0].trim() to bits[1].trim() else null
+            }
+            ?.distinct()
+            ?: return@withContext RouteData(emptyList())
+
+        val routes = coroutineScope {
+            services.map { (serviceCode, direction) ->
+                async {
+                    runCatching { routeApi.getService(serviceCode).bus_services }
+                        .getOrDefault(emptyList())
+                        .firstOrNull { normalizeDirection(it.direction.orEmpty()) == normalizeDirection(direction) }
+                        ?.let { dto -> buildRouteInfo(dto, stopCode) }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        RouteData(routes)
+    }
+
+    private suspend fun buildRouteInfo(
+        dto: info.travelwest.data.model.BusServiceDto,
+        stopCode: String,
+    ): RouteInfo {
+        val codes = dto.stops_list_aggr?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val description = dto.dir_route_desc ?: dto.description
+        // Circular routes ("A - ... - A") return to their first stop at the end.
+        // Require both the description pattern and physically close endpoints so that
+        // ordinary there-and-back descriptions aren't misclassified.
+        val descriptionSuggestsLoop = description?.split(" - ")
+            ?.map { it.trim() }
+            ?.let { it.size > 2 && it.first().equals(it.last(), ignoreCase = true) }
+            ?: false
+        val endpointsClose = run {
+            val first = codes.firstOrNull()
+            val last = codes.lastOrNull()
+            if (first == null || last == null || first == last) false else {
+                val stops = stopDao.byCodes(listOf(first, last)).associateBy { it.atcoCode }
+                val a = stops[first]
+                val b = stops[last]
+                if (a != null && b != null) distanceKm(a.latitude, a.longitude, b.latitude, b.longitude) <= AppConstants.LOOP_ENDPOINT_MAX_KM
+                else false
+            }
+        }
+        val isLoop = descriptionSuggestsLoop && endpointsClose
+        val index = codes.indexOf(stopCode)
+        val futureCodes = if (index >= 0) {
+            val rest = codes.drop(index + 1).toMutableList()
+            val origin = codes.firstOrNull()
+            if (isLoop && index > 0 && origin != null && origin !in rest) rest.add(origin)
+            rest
+        } else emptyList()
+        val byCode = stopDao.byCodes(codes).associateBy { it.atcoCode }.toMutableMap()
+        // Some route stops are not in the bundled NaPTAN dataset. Fetch the few missing
+        // ones so neither the terminus nor disambiguation stops are silently dropped.
+        val missing = codes.filterNot { byCode.containsKey(it) }
+            .take(AppConstants.MAX_MISSING_STOPS_PER_ROUTE)
+        if (missing.isNotEmpty()) {
+            coroutineScope {
+                missing.map { code ->
+                    async {
+                        runCatching { routeApi.getStop(code).stops.firstOrNull() }
+                            .getOrNull()
+                            ?.takeIf { !it.atco_code.isNullOrBlank() }
+                            ?.let { stopDto ->
+                                val lat = stopDto.lat?.toDoubleOrNull()
+                                val lon = stopDto.lng?.toDoubleOrNull()
+                                if (lat != null && lon != null) {
+                                    StopPointEntity(
+                                        atcoCode = stopDto.atco_code!!,
+                                        commonName = stopDto.common_name?.trim().takeUnless { it.isNullOrBlank() }
+                                            ?: stopDto.atco_code!!,
+                                        street = null,
+                                        indicator = stopDto.indicator,
+                                        latitude = lat,
+                                        longitude = lon,
+                                    )
+                                } else null
+                            }
+                    }
+                }.awaitAll().filterNotNull().forEach { byCode[it.atcoCode] = it }
+            }
+        }
+        val allStops = codes.mapNotNull { byCode[it] }
+        val futureStops = futureCodes.mapNotNull { byCode[it] }
+        val geometry = dto.google_geom.orEmpty().map { decodePolyline(it) }
+        return RouteInfo(
+            lineName = dto.line_name.orEmpty(),
+            direction = dto.direction.orEmpty(),
+            serviceCode = dto.service_code.orEmpty(),
+            description = description,
+            operator = dto.op_name,
+            allStopCodes = codes,
+            futureStops = futureStops,
+            geometry = geometry,
+            allStops = allStops,
+            isLoop = isLoop,
+        )
+    }
+
+    private var cachedTimetableEntries: List<info.travelwest.data.model.TimetableEntryDto> = emptyList()
+    private var cachedTimetableStop: String? = null
+
+    /**
+     * Picks the first date from [from] (inclusive) that has at least one timetabled
+     * departure, using the timetable response already cached by [getTimetabledArrivals].
+     * Falls back to [from] if nothing is scheduled in the next week.
+     */
+    fun nextTimetableDate(from: LocalDate): LocalDate {
+        val entries = cachedTimetableEntries
+        if (entries.isEmpty()) return from
+        for (offset in 0..7) {
+            val date = from.plusDays(offset.toLong())
+            val day = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+            val hasService = entries.any { entry ->
+                entry.days_of_operation.any { it.equals(day, ignoreCase = true) } &&
+                    entry.arrivals.any { !it.isNullOrBlank() }
+            }
+            if (hasService) return date
+        }
+        return from
+    }
+
+    /**
+     * Upcoming departures from the published timetable. Optional: a failed call yields an
+     * empty list. Includes all future departures for today's valid schedules, not just the first.
+     */
+    /** Persists the selected day's timetable so widgets can show it alongside live times. */
+    suspend fun saveTimetabledArrivals(
+        stopCode: String,
+        arrivals: List<ArrivalInfo>,
+    ) = withContext(Dispatchers.IO) {
+        val dao = database.timetabledArrivalDao()
+        dao.clearStop(stopCode)
+        dao.insertAll(
+            arrivals.mapNotNull { arrival ->
+                val scheduled = arrival.scheduledEpochMs ?: return@mapNotNull null
+                TimetabledArrivalEntity(
+                    stopCode = stopCode,
+                    lineName = arrival.lineName,
+                    scheduledEpochMs = scheduled,
+                    headsign = arrival.headsign,
+                )
+            },
+        )
+    }
+
+    suspend fun getTimetabledArrivals(
+        stopCode: String,
+        date: LocalDate = LocalDate.now(),
+        afterEpoch: Long? = null,
+        now: Long = System.currentTimeMillis(),
+    ): List<ArrivalInfo> = withContext(Dispatchers.IO) {
+        val entries = if (cachedTimetableStop == stopCode) {
+            cachedTimetableEntries
+        } else {
+            runCatching { timetableApi.getStopTimetable(stopCode) }.getOrDefault(emptyList()).also {
+                cachedTimetableStop = stopCode
+                cachedTimetableEntries = it
+            }
+        }
+        if (entries.isEmpty()) return@withContext emptyList()
+        val dayName = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        val zone = java.time.ZoneId.systemDefault()
+        val startOfDay = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endOfDay = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val result = mutableListOf<ArrivalInfo>()
+        entries.forEach { entry ->
+            if (entry.days_of_operation.none { it.equals(dayName, ignoreCase = true) }) return@forEach
+            val line = entry.service.orEmpty()
+            entry.arrivals.forEach { raw ->
+                val text = raw?.takeIf { it.length >= 5 } ?: return@forEach
+                val hour = text.substringBefore(':').toIntOrNull() ?: return@forEach
+                val minute = text.substringAfter(':').take(2).toIntOrNull() ?: return@forEach
+                if (hour !in 0..23 || minute !in 0..59) return@forEach
+                val epoch = date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+                if (epoch !in startOfDay until endOfDay) return@forEach
+                if (afterEpoch != null && epoch <= afterEpoch) return@forEach
+                result.add(
+                    ArrivalEntity(
+                        stopCode = stopCode,
+                        lineName = line,
+                        headsign = "",
+                        scheduledEpochMs = epoch,
+                        expectedEpochMs = null,
+                        vehicleId = null,
+                        fetchedAt = now,
+                    ).toInfo(now).copy(isTimetabled = true),
+                )
+            }
+        }
+        result.distinctBy { it.lineName to it.scheduledEpochMs }
+            .sortedBy { it.scheduledEpochMs }
+    }
+}
+
+/** Great-circle distance in km, used to verify that a route's endpoints really loop back. */
+internal fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val radius = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    return 2 * radius * Math.asin(Math.sqrt(a))
+}
+
+/** Appends timetabled departures after the last live prediction, avoiding duplicates. */
+internal fun mergeTimetabledArrivals(
+    live: List<ArrivalInfo>,
+    timetabled: List<ArrivalInfo>,
+): List<ArrivalInfo> {
+    val lastLive = live.mapNotNull { it.scheduledEpochMs ?: it.expectedEpochMs }.maxOrNull()
+    val extras = timetabled.filter { candidate ->
+        val scheduled = candidate.scheduledEpochMs ?: return@filter false
+        (lastLive == null || scheduled > lastLive) &&
+            live.none { arrival ->
+                arrival.lineName == candidate.lineName &&
+                    arrival.scheduledEpochMs != null &&
+                    abs(arrival.scheduledEpochMs - scheduled) < AppConstants.ARRIVAL_DEDUPE_WINDOW_MS
+            }
+    }
+    return (live + extras).sortedBy { it.scheduledEpochMs ?: Long.MAX_VALUE }
 }
 
 /** Initial compass bearing from one coordinate to another, in degrees clockwise from north. */
@@ -306,7 +650,7 @@ internal fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Doub
 internal fun arrivalKey(entity: info.travelwest.data.model.ArrivalEntity): String =
     listOf(
         entity.lineName,
-        entity.stopName,
+        entity.stopName.ifBlank { entity.stopCode },
         entity.scheduledEpochMs?.toString().orEmpty(),
     ).joinToString("|")
 
@@ -331,9 +675,6 @@ internal fun mergeArrivalsAfterRefresh(
     return merged.values.toList()
 }
 
-/** How many visible stops to consider when picking the deterministic sample. */
-private const val STOP_SAMPLE_POOL = 4000
-
 /**
  * Keeps every favourite and fills the remaining marker slots with a stable,
  * pseudo-random selection of the other visible stops. Sorting by the deterministic
@@ -353,6 +694,30 @@ internal fun sampleVisibleStops(
         .take(remaining)
         .toList()
     return visibleFavourites + sampled
+}
+
+/** Stop metadata uses "in"/"out" while the service API uses "inbound"/"outbound". */
+private fun normalizeDirection(value: String): String = when (value.trim().lowercase()) {
+    "in" -> "inbound"
+    "out" -> "outbound"
+    else -> value.trim().lowercase()
+}
+
+/** Guards against a corrupted or malicious feed expanding without bound. */
+private fun copyWithLimit(
+    input: java.io.InputStream,
+    output: java.io.OutputStream,
+    maxBytes: Long = AppConstants.MAX_FEED_BYTES,
+) {
+    val buffer = ByteArray(16 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) error("Feed exceeded the $maxBytes byte safety limit")
+        output.write(buffer, 0, read)
+    }
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }

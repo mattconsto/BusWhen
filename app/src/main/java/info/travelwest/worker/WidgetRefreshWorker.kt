@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -32,7 +33,9 @@ class WidgetRefreshWorker(
             TravelWestWidgetReceiver.cancelTicks(applicationContext)
             return@runCatching Result.success()
         }
-        // Departure data only; live bus positions are never fetched for widgets.
+        // Departure data only; live bus positions and timetables are never fetched here.
+        // cachedBoard() ignores persisted timetable rows from past days, so the widget
+        // rolls over at midnight without any extra API request.
         repository.refreshWidgetStops(stopCodes)
         AppGraph.appPreferences(applicationContext).setLastWidgetDataRefresh(System.currentTimeMillis())
         TravelWestWidgetUpdater.updateAll(applicationContext)
@@ -45,7 +48,11 @@ class WidgetRefreshWorker(
         /** One-off refresh requested by the widget's minute tick. */
         fun enqueueNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>().build()
-            WorkManager.getInstance(context).enqueue(request)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "widget_refresh_now",
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
         }
 
         fun ensureScheduled(context: Context) {

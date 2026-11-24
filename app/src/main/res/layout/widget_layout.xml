@@ -11,68 +11,249 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
+        android:baselineAligned="false"
         android:gravity="center_vertical">
         <TextView
             android:id="@+id/widget_arrow_left"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:gravity="center"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginTop="-5.75dp"
+            android:gravity="top|start"
+            android:maxLines="1"
             android:text="‹"
             android:textColor="#FFFFFF"
-            android:textSize="26sp" />
+            android:textSize="22sp" />
         <TextView
             android:id="@+id/widget_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:layout_gravity="center_vertical"
             android:gravity="center"
             android:textColor="#FFFFFF"
             android:textSize="13sp"
             android:textStyle="bold"
-            android:maxLines="2"
+            android:maxLines="1"
             android:ellipsize="end" />
         <TextView
             android:id="@+id/widget_arrow_right"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:gravity="center"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginTop="-5.75dp"
+            android:gravity="top|end"
+            android:maxLines="1"
             android:text="›"
             android:textColor="#FFFFFF"
-            android:textSize="26sp" />
+            android:textSize="22sp" />
     </LinearLayout>
 
     <TextView
-        android:id="@+id/widget_metrics"
+        android:id="@+id/widget_no_arrivals"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:minHeight="24dp"
+        android:layout_weight="1"
+        android:gravity="top|center_horizontal"
+        android:paddingTop="8dp"
+        android:text="@string/widget_no_arrivals"
+        android:textColor="#C2D8FC"
+        android:textSize="11sp" />
+
+    <LinearLayout
+        android:id="@+id/widget_arrivals"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="4dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/widget_arrival_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="20dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/widget_arrival_line_0"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="12dp"
+                android:gravity="start"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1" />
+            <TextView
+                android:id="@+id/widget_arrival_dest_0"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <TextView
+                android:id="@+id/widget_arrival_time_0"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_arrival_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="20dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/widget_arrival_line_1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="12dp"
+                android:gravity="start"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1" />
+            <TextView
+                android:id="@+id/widget_arrival_dest_1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <TextView
+                android:id="@+id/widget_arrival_time_1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_arrival_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="20dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/widget_arrival_line_2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="12dp"
+                android:gravity="start"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1" />
+            <TextView
+                android:id="@+id/widget_arrival_dest_2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <TextView
+                android:id="@+id/widget_arrival_time_2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_arrival_row_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="20dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/widget_arrival_line_3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="12dp"
+                android:gravity="start"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1" />
+            <TextView
+                android:id="@+id/widget_arrival_dest_3"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <TextView
+                android:id="@+id/widget_arrival_time_3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="#C2D8FC"
+                android:textSize="11sp"
+                android:maxLines="1" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_spacer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="6dp"
-        android:textColor="#C2D8FC"
-        android:textSize="11sp"
-        android:lineSpacingExtra="3dp"
-        android:maxLines="8"
-        android:ellipsize="end" />
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal"
+        android:baselineAligned="false"
         android:gravity="center_vertical">
         <TextView
             android:id="@+id/widget_updated"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:layout_gravity="center_vertical"
+            android:layout_marginTop="3dp"
             android:textColor="#9FC0EC"
             android:textSize="9sp"
             android:maxLines="1"
             android:ellipsize="end" />
         <TextView
             android:id="@+id/widget_refresh"
-            android:layout_width="28dp"
+            android:layout_width="24dp"
             android:layout_height="28dp"
-            android:gravity="center"
+            android:layout_gravity="center_vertical"
+            android:gravity="top|end"
+            android:maxLines="1"
             android:text="↻"
             android:textColor="#FFFFFF"
             android:textSize="20sp"

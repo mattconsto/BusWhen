@@ -6,9 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.FavouriteStopEntity
-import info.travelwest.data.model.MetaEntity
 import info.travelwest.data.model.StopNoticeEntity
 import info.travelwest.data.model.StopPointEntity
+import info.travelwest.data.model.TimetabledArrivalEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -95,15 +95,21 @@ interface FavouriteDao {
 }
 
 @Dao
+interface TimetabledArrivalDao {
+    @Query("SELECT * FROM timetabled_arrivals WHERE stopCode = :stopCode ORDER BY scheduledEpochMs")
+    suspend fun forStop(stopCode: String): List<TimetabledArrivalEntity>
+
+    @Query("DELETE FROM timetabled_arrivals WHERE stopCode = :stopCode")
+    suspend fun clearStop(stopCode: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(arrivals: List<TimetabledArrivalEntity>)
+}
+
+@Dao
 interface ArrivalDao {
     @Query("SELECT * FROM arrivals WHERE stopCode = :stopCode ORDER BY scheduledEpochMs, expectedEpochMs")
-    fun forStop(stopCode: String): Flow<List<ArrivalEntity>>
-
-    @Query("SELECT * FROM arrivals WHERE stopCode = :stopCode ORDER BY scheduledEpochMs, expectedEpochMs")
     suspend fun forStopOnce(stopCode: String): List<ArrivalEntity>
-
-    @Query("SELECT * FROM arrivals WHERE stopCode IN (:codes)")
-    suspend fun forStops(codes: List<String>): List<ArrivalEntity>
 
     @Query("DELETE FROM arrivals WHERE stopCode = :stopCode")
     suspend fun clearStop(stopCode: String)
@@ -111,21 +117,9 @@ interface ArrivalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(arrivals: List<ArrivalEntity>)
 
-    @Query("SELECT * FROM stop_notices WHERE stopCode = :stopCode")
-    fun notice(stopCode: String): Flow<StopNoticeEntity?>
-
     @Query("SELECT notice FROM stop_notices WHERE stopCode = :stopCode")
     suspend fun noticeText(stopCode: String): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotice(notice: StopNoticeEntity)
-}
-
-@Dao
-interface MetaDao {
-    @Query("SELECT value FROM meta WHERE key = :key")
-    suspend fun get(key: String): String?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun set(value: MetaEntity)
 }

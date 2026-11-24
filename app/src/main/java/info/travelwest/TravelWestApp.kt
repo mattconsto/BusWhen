@@ -1,10 +1,8 @@
 package info.travelwest
 
 import android.app.Application
-import android.content.Context
 import androidx.work.Configuration
 import androidx.work.WorkManager
-import info.travelwest.data.repository.AppGraph
 import info.travelwest.worker.NaptanSyncWorker
 import info.travelwest.worker.WidgetRefreshWorker
 import kotlinx.coroutines.CoroutineScope
@@ -41,9 +39,5 @@ class TravelWestApp : Application(), Configuration.Provider {
             osmdroidTileCache = File(cacheRoot, "tiles").apply { mkdirs() }
             userAgentValue = BuildConfig.APPLICATION_ID
         }
-    }
-
-    companion object {
-        fun repository(context: Context) = AppGraph.repository(context)
     }
 }

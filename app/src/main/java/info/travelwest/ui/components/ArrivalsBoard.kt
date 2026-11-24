@@ -1,6 +1,7 @@
 package info.travelwest.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import info.travelwest.AppConstants
 import info.travelwest.data.model.ArrivalInfo
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.ui.theme.rememberAppColorTheme
@@ -43,7 +46,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val timeFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+private val timeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
 
 /** Arrivals board with the line notice shown in-app (never in the widget). */
 @Composable
@@ -51,22 +54,34 @@ fun ArrivalsBoard(
     board: StopArrivals?,
     isLoading: Boolean,
     error: String?,
+    onArrivalClick: (ArrivalInfo) -> Unit = {},
+    timetableLabel: String? = null,
+    onTimetableLabelClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 2.dp,
+                bottom = 8.dp,
+            ),
         ) {
-            item {
-                if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            // Only emit this item when there is something to show. An empty leading item
+            // still consumes an 8dp arrangement gap above the first card.
+            if (isLoading || error != null) {
+                item {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                    error?.let {
+                        Text(text = it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        Spacer(Modifier.height(4.dp))
+                    }
                 }
-                error?.let {
-                    Text(text = it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(4.dp))
             }
 
             board?.notice?.let { notice ->
@@ -95,8 +110,32 @@ fun ArrivalsBoard(
             }
 
             board?.arrivals?.let { arrivals ->
-                items(arrivals) { arrival ->
-                    ArrivalRow(arrival)
+                val firstTimetableIndex = arrivals.indexOfFirst { it.isTimetabled }
+                itemsIndexed(arrivals) { index, arrival ->
+                    if (timetableLabel != null && index == firstTimetableIndex) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTimetableLabelClick() }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Timetable: $timetableLabel",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(
+                                    info.travelwest.R.drawable.ic_calendar_grid,
+                                ),
+                                contentDescription = "Choose date",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    ArrivalRow(arrival, onArrivalClick)
                 }
             }
         }
@@ -107,6 +146,17 @@ private val noticeUrlRegex = Regex(
     """(?i)(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*)?""",
 )
 
+/** Only allow http(s) links from feed-supplied notice text. */
+private fun safeNoticeUrl(raw: String): String? {
+    val withScheme = if (raw.contains("://")) raw else "https://$raw"
+    val uri = android.net.Uri.parse(withScheme)
+    if (!uri.scheme.equals("http", ignoreCase = true) &&
+        !uri.scheme.equals("https", ignoreCase = true)
+    ) return null
+    if (uri.host.isNullOrBlank()) return null
+    return uri.toString()
+}
+
 /** Renders a line notice with only URL spans underlined and clickable. */
 @Composable
 private fun NoticeText(notice: String) {
@@ -115,8 +165,8 @@ private fun NoticeText(notice: String) {
         noticeUrlRegex.findAll(notice).forEach { match ->
             append(notice.substring(cursor, match.range.first))
             val url = match.value.trimEnd('.', ',', ';', '!', '?', ')')
-            val href = if (url.contains("://")) url else "https://$url"
             val spanEnd = match.range.first + url.length
+            val href = safeNoticeUrl(url) ?: run { cursor = spanEnd; return@forEach }
             withLink(LinkAnnotation.Url(href)) {
                 pushStyle(
                     SpanStyle(
@@ -135,7 +185,7 @@ private fun NoticeText(notice: String) {
 }
 
 @Composable
-private fun ArrivalRow(arrival: ArrivalInfo) {
+private fun ArrivalRow(arrival: ArrivalInfo, onClick: (ArrivalInfo) -> Unit) {
     val theme by rememberAppColorTheme()
     val rowColor = when {
         arrival.isCancelled -> Color(0xFF757575)
@@ -145,7 +195,9 @@ private fun ArrivalRow(arrival: ArrivalInfo) {
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick(arrival) },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -188,6 +240,14 @@ private fun ArrivalRow(arrival: ArrivalInfo) {
                     fontWeight = if (arrival.isLate) FontWeight.Bold else FontWeight.Normal,
                     fontSize = 11.sp,
                 )
+                arrival.operator?.takeIf { it.isNotBlank() }?.let { operator ->
+                    Text(
+                        text = operator,
+                        color = rowColor.copy(alpha = 0.6f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Text(
