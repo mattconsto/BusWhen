@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer triangle minus inner triangle = an arrow-shaped border. Tinted to the line colour. -->
+    <path
+        android:fillType="evenOdd"
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2 L21,21 L12,16 L3,21 Z M12,6.5 L17.8,18.5 L12,15.1 L6.2,18.5 Z" />
+</vector>

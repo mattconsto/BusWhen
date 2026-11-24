@@ -1,6 +1,5 @@
 package info.travelwest.data
 
-import info.travelwest.AppConstants
 import info.travelwest.data.api.NaptanParser
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,7 +10,8 @@ import java.util.zip.GZIPInputStream
 class BundledNaptanTest {
     @Test
     fun bundledFeedContainsStops() {
-        val asset = File("src/main/assets/${AppConstants.NAPTAN_ASSET}")
+        // Source asset is gzipped; AGP decompresses it to naptan.xml inside the APK.
+        val asset = File("src/main/assets/naptan.xml.gz")
         assertTrue("Missing bundled NaPTAN asset: ${asset.absolutePath}", asset.exists())
 
         val result = GZIPInputStream(asset.inputStream()).use { NaptanParser.parse(it) }
@@ -19,6 +19,10 @@ class BundledNaptanTest {
         assertTrue(
             "Expected Bath/Bristol area stops",
             result.stops.any { it.atcoCode.startsWith("018") },
+        )
+        assertTrue(
+            "Final stop of route 1 should be imported",
+            result.stops.any { it.atcoCode == "0180BAC01277" },
         )
     }
 }

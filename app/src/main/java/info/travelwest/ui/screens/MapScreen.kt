@@ -3,16 +3,23 @@ package info.travelwest.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -29,13 +36,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import info.travelwest.AppConstants
+import info.travelwest.data.model.StopPointEntity
 import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.components.OsmMapView
 import info.travelwest.ui.theme.rememberAppColorTheme
+import info.travelwest.ui.util.stopDisplayName
+import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.ui.util.LocationHelper
 import info.travelwest.ui.util.LocationTracker
 import org.osmdroid.util.GeoPoint
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(
     viewModel: MainViewModel,
@@ -83,6 +94,13 @@ fun MapScreen(
 
     var searchText by remember { mutableStateOf("") }
     var followingUser by remember { mutableStateOf(false) }
+    var clusterStops by remember { mutableStateOf<List<StopPointEntity>?>(null) }
+
+    // Opening a stop by any route (marker, cluster or search result) must not leave
+    // stale results behind when the user returns to the map.
+    DisposableEffect(Unit) {
+        onDispose { viewModel.clearSearch() }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         OsmMapView(
@@ -99,6 +117,7 @@ fun MapScreen(
                 viewModel.loadStopsInBounds(south, north, west, east)
             },
             onStopClick = onOpenStop,
+            onClusterClick = { stops -> clusterStops = stops },
             onCameraChanged = { geo, zoom ->
                 viewModel.saveMainMapCamera(geo.latitude, geo.longitude, zoom)
             },
@@ -140,8 +159,12 @@ fun MapScreen(
             )
             if (state.searchResults.isNotEmpty()) {
                 androidx.compose.material3.Card(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        state.searchResults.take(6).forEach { stop ->
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                    ) {
+                        items(state.searchResults) { stop ->
                             androidx.compose.material3.TextButton(
                                 onClick = {
                                     center = GeoPoint(stop.latitude, stop.longitude)
@@ -153,7 +176,7 @@ fun MapScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "${stop.commonName}  ·  ${stop.atcoCode}",
+                                    text = stopDisplayName(stop),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -175,14 +198,62 @@ fun MapScreen(
                         }
                     }
                     followingUser = true
-                    viewModel.saveMainMapCamera(center.latitude, center.longitude, 17.0)
+                    viewModel.saveMainMapCamera(center.latitude, center.longitude, AppConstants.LOCATION_ZOOM)
                     viewModel.recenter()
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Follow my location")
+            }
+        }
+
+        clusterStops?.let { stopsInCluster ->
+            ModalBottomSheet(onDismissRequest = { clusterStops = null }) {
+                Text(
+                    text = "Stop${if (stopsInCluster.size == 1) "" else "s"} in this area (${stopsInCluster.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(
+                        stopsInCluster.sortedWith(
+                            compareByDescending<info.travelwest.data.model.StopPointEntity> {
+                                it.atcoCode in state.favouriteCodes
+                            }.then(naturalStopOrder),
+                        ),
+                    ) { stop ->
+                        val isFavourite = stop.atcoCode in state.favouriteCodes
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                clusterStops = null
+                                onOpenStop(stop.atcoCode)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isFavourite) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Favourite stop",
+                                        tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    )
+                                }
+                                Text(
+                                    text = stopDisplayName(stop),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

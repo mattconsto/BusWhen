@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#F0F5FC" />
+    <!-- Semi-transparent so One UI's blur check sees a valid alpha even before the
+         runtime RemoteViews tint is applied. Runtime opacity still overrides this. -->
+    <solid android:color="#80F0F5FC" />
     <corners android:radius="20dp" />
 </shape>

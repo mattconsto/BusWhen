@@ -41,7 +41,7 @@ object LocationHelper {
 
 /** Live position + compass heading from the platform location and sensor services (no Play Services). */
 class LocationTracker(private val context: Context) {
-    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
     private val _location = MutableStateFlow<UserLocation?>(null)
@@ -112,19 +112,24 @@ class LocationTracker(private val context: Context) {
         }
     }
 
+    private var started = false
+
     @SuppressLint("MissingPermission")
     fun start() {
-        if (!LocationHelper.hasPermission(context)) return
+        if (started || !LocationHelper.hasPermission(context)) return
+        started = true
         LocationHelper.lastKnown(context)?.let {
             latitude = it.latitude
             longitude = it.longitude
             publish()
         }
-        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
-            try {
-                locationManager.requestLocationUpdates(provider, 1_000L, 1f, locationListener)
-            } catch (_: SecurityException) {
-                // Permission revoked between check and request; ignore.
+        locationManager?.let { manager ->
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
+                try {
+                    manager.requestLocationUpdates(provider, 1_000L, 1f, locationListener)
+                } catch (_: SecurityException) {
+                    // Permission revoked between check and request; ignore.
+                }
             }
         }
         sensorManager?.let { manager ->
@@ -138,7 +143,8 @@ class LocationTracker(private val context: Context) {
     }
 
     fun stop() {
-        locationManager.removeUpdates(locationListener)
+        locationManager?.removeUpdates(locationListener)
         sensorManager?.unregisterListener(sensorListener)
+        started = false
     }
 }

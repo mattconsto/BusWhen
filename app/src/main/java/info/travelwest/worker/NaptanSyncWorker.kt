@@ -12,7 +12,7 @@ import info.travelwest.data.local.NaptanInterval
 import info.travelwest.data.repository.AppGraph
 import java.util.concurrent.TimeUnit
 
-/** Imports bundled stops on first run, then checks weekly whether the feed changed. */
+/** Imports bundled stops on first run, then checks the configured interval for changes. */
 class NaptanSyncWorker(
     appContext: Context,
     params: WorkerParameters,

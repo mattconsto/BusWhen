@@ -1,6 +1,8 @@
 package info.travelwest.data
 
 import info.travelwest.data.model.ArrivalEntity
+import info.travelwest.data.model.ArrivalInfo
+import info.travelwest.data.model.latestLiveEpoch
 import info.travelwest.data.model.toInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,5 +94,41 @@ class DomainModelsTest {
         val info = entity.toInfo(now)
         assertTrue(info.isDue)
         assertEquals(0, info.countdownMinutes)
+    }
+
+    @Test
+    fun latestLiveEpochIgnoresTimetableRows() {
+        fun arrival(epoch: Long, timetabled: Boolean) = ArrivalInfo(
+            lineName = "1",
+            headsign = "",
+            scheduledEpochMs = epoch,
+            expectedEpochMs = null,
+            vehicleId = null,
+            isLate = false,
+            isDue = false,
+            countdownMinutes = 0,
+            isTimetabled = timetabled,
+        )
+        assertEquals(
+            1_000L,
+            latestLiveEpoch(listOf(arrival(1_000L, false), arrival(9_000L, true))),
+        )
+    }
+
+    @Test
+    fun timetabledArrivalWithoutHeadsignIsLabelled() {
+        val info = ArrivalInfo(
+            lineName = "R2",
+            headsign = "",
+            scheduledEpochMs = now + 60_000L,
+            expectedEpochMs = null,
+            vehicleId = null,
+            isLate = false,
+            isDue = false,
+            countdownMinutes = 1,
+            isTimetabled = true,
+        )
+        assertTrue(info.widgetLabel.contains("Timetabled"))
+        assertTrue(info.displayHeadsign.contains("Timetabled"))
     }
 }

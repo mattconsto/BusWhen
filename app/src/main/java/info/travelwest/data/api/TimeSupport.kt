@@ -1,5 +1,6 @@
 package info.travelwest.data.api
 
+import info.travelwest.AppConstants
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -20,12 +21,15 @@ fun parseFirstIsoTime(vararg candidates: String?): Long? =
 /** Human-friendly "x min ago" text for the widget and UI. */
 fun formatRelativeTime(epochMs: Long?, now: Long = System.currentTimeMillis()): String {
     if (epochMs == null) return "—"
-    val seconds = ((now - epochMs) / 1000).coerceAtLeast(0)
+    val seconds = ((now - epochMs) / AppConstants.SECOND_MS).coerceAtLeast(0)
+    val minute = AppConstants.MINUTE_MS / AppConstants.SECOND_MS
+    val hour = AppConstants.HOUR_MS / AppConstants.SECOND_MS
+    val day = AppConstants.DAY_MS / AppConstants.SECOND_MS
     return when {
         seconds < 10 -> "just now"
-        seconds < 60 -> "${seconds}s ago"
-        seconds < 3600 -> "${seconds / 60} min ago"
-        seconds < 86_400 -> "${seconds / 3600} h ago"
-        else -> "${seconds / 86_400} d ago"
+        seconds < minute -> "${seconds}s ago"
+        seconds < hour -> "${seconds / minute} min ago"
+        seconds < day -> "${seconds / hour} h ago"
+        else -> "${seconds / day} d ago"
     }
 }

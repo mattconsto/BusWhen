@@ -11,19 +11,17 @@ import android.content.res.Configuration
 import android.os.PowerManager
 import android.os.SystemClock
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.Paint
 import android.os.Bundle
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import info.travelwest.AppConstants
 import info.travelwest.MainActivity
 import info.travelwest.R
-import info.travelwest.data.api.formatRelativeTime
 import info.travelwest.data.repository.AppGraph
 import info.travelwest.data.repository.TravelRepository
+import info.travelwest.ui.util.fitWidgetText
 import info.travelwest.worker.WidgetRefreshWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,10 +33,7 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, manager, appWidgetIds)
         scheduleTicks(context)
-        WidgetUpdateScope.launch {
-            WidgetRenderer.update(context, appWidgetIds)
-            syncSecondTicks(context)
-        }
+        WidgetUpdateScope.launch { WidgetRenderer.update(context, appWidgetIds) }
     }
 
     override fun onEnabled(context: Context) {
@@ -72,27 +67,14 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action ?: return
+        if (action in PRIVATE_ACTIONS) {
+            val expected = runBlocking {
+                AppGraph.appPreferences(context).getOrCreateWidgetActionToken()
+            }
+            if (intent.getStringExtra(EXTRA_TOKEN) != expected) return
+        }
         if (action == ACTION_TICK) {
             onTick(context)
-            return
-        }
-        if (action == ACTION_TICK_SECONDS) {
-            // Non-wakeup alarms pause while the screen sleeps; also guard here so a
-            // widget that is not on screen never triggers redraw work.
-            val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (power != null && !power.isInteractive) return
-            val ids = AppWidgetManager.getInstance(context).getAppWidgetIds(
-                ComponentName(context, TravelWestWidgetReceiver::class.java),
-            )
-            if (ids.isEmpty()) {
-                cancelTicks(context)
-            } else {
-                WidgetUpdateScope.launch {
-                    WidgetRenderer.update(context, ids)
-                    // Keep the per-second chain going only while data is still fresh.
-                    syncSecondTicks(context)
-                }
-            }
             return
         }
         if (action == ACTION_REFRESH) {
@@ -112,7 +94,12 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
             if (stops.isEmpty()) return@launch
             val current = preferences.getCurrentIndex(appWidgetId)
             val step = if (action == ACTION_NEXT) 1 else -1
-            val next = ((current + step) % stops.size + stops.size) % stops.size
+            val loop = preferences.getLoopForWidget(appWidgetId)
+            val next = if (loop) {
+                ((current + step) % stops.size + stops.size) % stops.size
+            } else {
+                (current + step).coerceIn(0, stops.lastIndex)
+            }
             preferences.setCurrentIndex(appWidgetId, next)
             WidgetRenderer.update(context, intArrayOf(appWidgetId))
         }
@@ -133,15 +120,14 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
         if (power != null && !power.isInteractive) return
 
         WidgetUpdateScope.launch {
-            // Redraw from cache: recomputes countdowns and "x s ago".
+            // Redraw from cache once a minute while the widget is visible.
             WidgetRenderer.update(context, ids)
-            syncSecondTicks(context)
 
             val prefs = AppGraph.appPreferences(context)
             val intervalMinutes = prefs.getArrivalRefreshMinutesOnce()
             if (intervalMinutes == 0) return@launch
             val last = prefs.getLastWidgetDataRefreshOnce()
-            val due = last == null || System.currentTimeMillis() - last >= intervalMinutes * 60_000L
+            val due = last == null || System.currentTimeMillis() - last >= intervalMinutes * AppConstants.MINUTE_MS
             if (due) WidgetRefreshWorker.enqueueNow(context)
         }
     }
@@ -153,10 +139,15 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
             val preferences = AppGraph.widgetPreferences(context)
             val stops = preferences.getStopIds(appWidgetId)
             val currentCode = stops.getOrNull(preferences.getCurrentIndex(appWidgetId))
-            val age = currentCode?.let { AppGraph.repository(context).cachedBoard(it).fetchedAt }
-                ?.let { System.currentTimeMillis() - it }
-            // Only request fresh data when it is more than a minute old.
-            if (age == null || age > 60_000L) WidgetRefreshWorker.enqueueNow(context)
+            if (currentCode != null) {
+                // Fetch live data directly so the tap always triggers a network refresh.
+                val refreshed = runCatching {
+                    AppGraph.repository(context).refreshArrivals(currentCode)
+                }.getOrNull()?.isSuccess == true
+                if (refreshed) {
+                    AppGraph.appPreferences(context).setLastWidgetDataRefresh(System.currentTimeMillis())
+                }
+            }
             WidgetRenderer.update(context, intArrayOf(appWidgetId))
         }
     }
@@ -165,16 +156,18 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
         const val ACTION_NEXT = "info.travelwest.widget.NEXT_STOP"
         const val ACTION_PREVIOUS = "info.travelwest.widget.PREVIOUS_STOP"
         const val ACTION_TICK = "info.travelwest.widget.TICK"
-        const val ACTION_TICK_SECONDS = "info.travelwest.widget.TICK_SECONDS"
         const val ACTION_REFRESH = "info.travelwest.widget.REFRESH_DATA"
+        const val EXTRA_TOKEN = "info.travelwest.widget.TOKEN"
+        private val PRIVATE_ACTIONS = setOf(
+            ACTION_TICK, ACTION_REFRESH, ACTION_NEXT, ACTION_PREVIOUS,
+        )
         private const val TICK_REQUEST_CODE = 9001
-        private const val SECOND_TICK_REQUEST_CODE = 9002
-        private const val TICK_INTERVAL_MS = 60_000L
-        private const val SECOND_TICK_INTERVAL_MS = 1_000L
 
         fun scheduleTicks(context: Context) {
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val intent = Intent(context, TravelWestWidgetReceiver::class.java).apply { action = ACTION_TICK }
+            val intent = tokenize(context, Intent(context, TravelWestWidgetReceiver::class.java).apply {
+                action = ACTION_TICK
+            })
             val pending = PendingIntent.getBroadcast(
                 context,
                 TICK_REQUEST_CODE,
@@ -184,15 +177,17 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
             // Non-wakeup: ticks only while the device is awake (i.e. widget potentially visible).
             alarm.setInexactRepeating(
                 AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + TICK_INTERVAL_MS,
-                TICK_INTERVAL_MS,
+                SystemClock.elapsedRealtime() + AppConstants.WIDGET_TICK_INTERVAL_MS,
+                AppConstants.WIDGET_TICK_INTERVAL_MS,
                 pending,
             )
         }
 
         fun cancelTicks(context: Context) {
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val intent = Intent(context, TravelWestWidgetReceiver::class.java).apply { action = ACTION_TICK }
+            val intent = tokenize(context, Intent(context, TravelWestWidgetReceiver::class.java).apply {
+                action = ACTION_TICK
+            })
             val pending = PendingIntent.getBroadcast(
                 context,
                 TICK_REQUEST_CODE,
@@ -200,54 +195,13 @@ class TravelWestWidgetReceiver : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             alarm.cancel(pending)
-            cancelSecondTicks(context)
         }
 
-        private fun secondTickPending(context: Context): PendingIntent {
-            val intent = Intent(context, TravelWestWidgetReceiver::class.java).apply {
-                action = ACTION_TICK_SECONDS
-            }
-            return PendingIntent.getBroadcast(
-                context,
-                SECOND_TICK_REQUEST_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+        fun tokenize(context: Context, intent: Intent): Intent {
+            val token = runBlocking { AppGraph.appPreferences(context).getOrCreateWidgetActionToken() }
+            return intent.putExtra(EXTRA_TOKEN, token)
         }
 
-        /**
-         * Android clamps setInexactRepeating() intervals below one minute, so use a
-         * short-window one-shot alarm and reschedule it from each tick instead.
-         * setWindow() is inexact (no SCHEDULE_EXACT_ALARM permission needed) but the
-         * small window makes it fire close to every second.
-         */
-        private fun scheduleNextSecondTick(context: Context) {
-            val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            alarm.setWindow(
-                AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + SECOND_TICK_INTERVAL_MS,
-                250L,
-                secondTickPending(context),
-            )
-        }
-
-        fun cancelSecondTicks(context: Context) {
-            val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            alarm.cancel(secondTickPending(context))
-        }
-
-        /** Keeps the 1-second redraw alive only while any widget's data is under a minute old. */
-        suspend fun syncSecondTicks(context: Context) {
-            val repository = AppGraph.repository(context)
-            val preferences = AppGraph.widgetPreferences(context)
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, TravelWestWidgetReceiver::class.java))
-            val hasFreshData = ids.any { id ->
-                val code = preferences.getStopIds(id).getOrNull(preferences.getCurrentIndex(id))
-                code != null && System.currentTimeMillis() - repository.cachedBoard(code).fetchedAt < 60_000L
-            }
-            if (hasFreshData) scheduleNextSecondTick(context) else cancelSecondTicks(context)
-        }
     }
 }
 
@@ -257,14 +211,20 @@ object TravelWestWidgetUpdater {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(ComponentName(context, TravelWestWidgetReceiver::class.java))
         WidgetRenderer.update(context, ids)
-        TravelWestWidgetReceiver.syncSecondTicks(context)
     }
 
-    suspend fun update(context: Context, appWidgetId: Int) {
+    suspend fun update(context: Context, appWidgetId: Int) =
         WidgetRenderer.update(context, intArrayOf(appWidgetId))
-        TravelWestWidgetReceiver.syncSecondTicks(context)
-    }
 }
+
+private val widgetTimeFormat = java.time.format.DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT)
+    .withZone(java.time.ZoneId.systemDefault())
+
+private const val WIDGET_PADDING_DP = 10
+private const val WIDGET_ARROW_DP = 24
+private const val WIDGET_TIME_COLUMN_DP = 56
+private const val WIDGET_LINE_COLUMN_DP = 12
+private const val MIN_TEXT_WIDTH_DP = 40
 
 private object WidgetUpdateScope : CoroutineScope by CoroutineScope(Dispatchers.IO)
 
@@ -274,19 +234,32 @@ private object WidgetRenderer {
         val manager = AppWidgetManager.getInstance(context)
         val repository = AppGraph.repository(context)
         val preferences = AppGraph.widgetPreferences(context)
-        val showCancelled = AppGraph.appPreferences(context).getShowCancelledBusesOnce()
+        val appPreferences = AppGraph.appPreferences(context)
+        val showCancelled = appPreferences.getShowCancelledBusesOnce()
+        val showTerminating = appPreferences.getShowTerminatingBusesOnce()
         ids.forEach { id ->
+            val widgetOptions = runCatching { manager.getAppWidgetOptions(id) }.getOrDefault(Bundle.EMPTY)
+            val widgetWidthDp = widgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            val widgetHeightDp = widgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
             val stops = preferences.getStopIds(id)
             val index = preferences.getCurrentIndex(id).coerceIn(0, (stops.size - 1).coerceAtLeast(0))
             val currentCode = stops.getOrNull(index)
-            val board = currentCode?.let { repository.cachedBoard(it) }?.let { raw ->
-                if (showCancelled) raw else raw.copy(arrivals = raw.arrivals.filterNot { it.isCancelled })
+            val board = currentCode?.let { repository.cachedBoard(it, todayOnly = true) }?.let { raw ->
+                raw.copy(
+                    arrivals = raw.arrivals.filter { arrival ->
+                        (showCancelled || !arrival.isCancelled) &&
+                            (showTerminating || !arrival.terminatesHere)
+                    },
+                )
             }
             val colorMode = preferences.getColorMode(id)
             val opacity = preferences.getOpacity(id)
+            val loop = preferences.getLoopForWidget(id)
+            val canGoPrev = stops.size > 1 && (loop || index > 0)
+            val canGoNext = stops.size > 1 && (loop || index < stops.lastIndex)
             manager.updateAppWidget(
                 id,
-                build(context, id, currentCode, board, colorMode, opacity, stops.size > 1),
+                build(context, id, currentCode, board, colorMode, opacity, canGoPrev, canGoNext, widgetWidthDp, widgetHeightDp),
             )
         }
     }
@@ -298,7 +271,10 @@ private object WidgetRenderer {
         board: info.travelwest.data.model.StopArrivals?,
         colorMode: String,
         opacity: Int,
-        hasMultipleStops: Boolean,
+        canGoPrev: Boolean,
+        canGoNext: Boolean,
+        widgetWidthDp: Int,
+        widgetHeightDp: Int,
     ): RemoteViews {
         val isDark = when (colorMode.lowercase(Locale.ROOT)) {
             "dark" -> true
@@ -308,43 +284,196 @@ private object WidgetRenderer {
                 flags == Configuration.UI_MODE_NIGHT_YES
             }
         }
+        // 0% draws no background at all; otherwise keep One UI's blur-friendly 1..254.
         val alpha = when (opacity) {
             0 -> 0
-            50 -> 128
             100 -> 254
             else -> ((opacity.coerceIn(0, 100) / 100f) * 254).toInt()
+                .coerceIn(1, 254)
         }
         val rgb = if (isDark) 0x0B1F52 else 0xF0F5FC
         val backgroundColor = (alpha shl 24) or (rgb and 0x00FFFFFF)
         val titleColor = if (isDark) Color.WHITE else Color.parseColor("#0B1F52")
         val subtitleColor = if (isDark) Color.parseColor("#C2D8FC") else Color.parseColor("#3B5B88")
 
-        return RemoteViews(context.packageName, R.layout.widget_layout).apply {
-            setInt(android.R.id.background, "setBackgroundColor", backgroundColor)
+        fun measureAt(textSizeSp: Float): (String) -> Float {
+            val paint = Paint().apply {
+                textSize = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    textSizeSp,
+                    context.resources.displayMetrics,
+                )
+            }
+            return { text -> paint.measureText(text) }
+        }
+        val density = context.resources.displayMetrics.density
+        // If the launcher gives us no size, keep full text rather than guessing small.
+        val knownWidth = widgetWidthDp > 0
+        // A single cell row is ~54dp tall — the header and footer alone don't fit.
+        val short = widgetHeightDp in 1..70
+        val compact = knownWidth && widgetWidthDp <= 150
+        val titleSp = if (compact) 11f else 13f
+        val rowSp = if (compact) 9f else 11f
+        val footerSp = if (compact) 7f else 9f
+        val titleMeasure = measureAt(titleSp)
+        val labelMeasure = measureAt(rowSp)
+        val footerMeasure = measureAt(footerSp)
+        // The title shares its row with whichever arrows are visible.
+        val visibleArrows = (if (canGoPrev) 1 else 0) + (if (canGoNext) 1 else 0)
+        val titleWidthPx = if (knownWidth) {
+            (widgetWidthDp - WIDGET_PADDING_DP * 2 - visibleArrows * WIDGET_ARROW_DP)
+                .coerceAtLeast(MIN_TEXT_WIDTH_DP) * density
+        } else Float.MAX_VALUE
+        // Destination sits between the line number and the right-aligned time.
+        val labelWidthPx = if (knownWidth) {
+            (widgetWidthDp - WIDGET_PADDING_DP * 2 - WIDGET_TIME_COLUMN_DP - WIDGET_LINE_COLUMN_DP)
+                .coerceAtLeast(MIN_TEXT_WIDTH_DP) * density
+        } else Float.MAX_VALUE
+        val updatedWidthPx = if (knownWidth) {
+            (widgetWidthDp - WIDGET_PADDING_DP * 2 - 24).coerceAtLeast(MIN_TEXT_WIDTH_DP) * density
+        } else Float.MAX_VALUE
 
-            setTextViewText(R.id.widget_title, board?.stopName ?: stopCode ?: context.getString(R.string.app_name))
-            setTextColor(R.id.widget_title, titleColor)
-            setCharSequence(R.id.widget_metrics, "setText", metrics(board))
-            setTextColor(R.id.widget_metrics, subtitleColor)
+        return RemoteViews(
+            context.packageName,
+            if (short) R.layout.widget_layout_short else R.layout.widget_layout,
+        ).apply {
+            setInt(android.R.id.background, "setBackgroundColor", backgroundColor)
+            if (compact) {
+                setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, titleSp)
+                setTextViewTextSize(R.id.widget_no_arrivals, TypedValue.COMPLEX_UNIT_SP, rowSp)
+                setTextViewTextSize(R.id.widget_updated, TypedValue.COMPLEX_UNIT_SP, footerSp)
+            }
+
             setTextViewText(
-                R.id.widget_updated,
-                board?.fetchedAt?.let { formatRelativeTime(it) } ?: "No data yet",
+                R.id.widget_title,
+                fitWidgetText(
+                    board?.stopName ?: stopCode ?: context.getString(R.string.app_name),
+                    titleWidthPx,
+                    titleMeasure,
+                ),
             )
+            setTextColor(R.id.widget_title, titleColor)
+            val arrivals = board?.arrivals.orEmpty().take(4)
+            val first = arrivals.firstOrNull()
+            if (short) {
+                // Match the three arrival columns' fixed 9sp exactly.
+                setTextViewTextSize(R.id.widget_no_arrivals, TypedValue.COMPLEX_UNIT_SP, 9f)
+                val color = if (first?.isLate == true) Color.parseColor("#FF5252") else subtitleColor
+                val headsign = first?.headsign?.ifBlank {
+                    if (first.isTimetabled) "Timetabled" else ""
+                }.orEmpty()
+                val time = if (first?.isCancelled == true) "Cancelled"
+                else first?.countdownTargetEpochMs?.let {
+                    widgetTimeFormat.format(java.time.Instant.ofEpochMilli(it))
+                } ?: "—"
+                setTextViewText(R.id.widget_short_line, first?.lineName ?: "")
+                setTextViewText(
+                    R.id.widget_short_dest,
+                    fitWidgetText(headsign, labelWidthPx, labelMeasure),
+                )
+                setTextViewText(R.id.widget_short_time, time)
+                listOf(R.id.widget_short_line, R.id.widget_short_dest, R.id.widget_short_time)
+                    .forEach { setTextColor(it, color) }
+                setViewVisibility(
+                    R.id.widget_short_row,
+                    if (first == null) View.GONE else View.VISIBLE,
+                )
+            }
+            setViewVisibility(
+                R.id.widget_no_arrivals,
+                if (arrivals.isEmpty()) View.VISIBLE else View.GONE,
+            )
+            setTextColor(R.id.widget_no_arrivals, subtitleColor)
+            setViewVisibility(
+                R.id.widget_arrivals,
+                if (arrivals.isEmpty()) View.GONE else View.VISIBLE,
+            )
+            setViewVisibility(
+                R.id.widget_spacer,
+                if (arrivals.isEmpty()) View.GONE else View.VISIBLE,
+            )
+            if (!short) {
+            val rowIds = intArrayOf(
+                R.id.widget_arrival_row_0,
+                R.id.widget_arrival_row_1,
+                R.id.widget_arrival_row_2,
+                R.id.widget_arrival_row_3,
+            )
+            val lineIds = intArrayOf(
+                R.id.widget_arrival_line_0,
+                R.id.widget_arrival_line_1,
+                R.id.widget_arrival_line_2,
+                R.id.widget_arrival_line_3,
+            )
+            val destIds = intArrayOf(
+                R.id.widget_arrival_dest_0,
+                R.id.widget_arrival_dest_1,
+                R.id.widget_arrival_dest_2,
+                R.id.widget_arrival_dest_3,
+            )
+            val timeIds = intArrayOf(
+                R.id.widget_arrival_time_0,
+                R.id.widget_arrival_time_1,
+                R.id.widget_arrival_time_2,
+                R.id.widget_arrival_time_3,
+            )
+            rowIds.forEachIndexed { index, rowId ->
+                if (index < arrivals.size) {
+                    val arrival = arrivals[index]
+                    val headsign = arrival.headsign.ifBlank {
+                        if (arrival.isTimetabled) "Timetabled" else ""
+                    }
+                    val destination = fitWidgetText(headsign, labelWidthPx, labelMeasure)
+                    val time = if (arrival.isCancelled) "Cancelled"
+                    else arrival.countdownTargetEpochMs?.let {
+                        widgetTimeFormat.format(java.time.Instant.ofEpochMilli(it))
+                    } ?: "—"
+                    val color = if (arrival.isLate) Color.parseColor("#FF5252") else subtitleColor
+                    setViewVisibility(rowId, View.VISIBLE)
+                    setTextViewText(lineIds[index], arrival.lineName.ifBlank { "?" })
+                    setTextViewText(destIds[index], destination)
+                    setTextViewText(timeIds[index], time)
+                    setTextColor(lineIds[index], color)
+                    setTextColor(destIds[index], color)
+                    setTextColor(timeIds[index], color)
+                    if (compact) {
+                        setTextViewTextSize(lineIds[index], TypedValue.COMPLEX_UNIT_SP, rowSp)
+                        setTextViewTextSize(destIds[index], TypedValue.COMPLEX_UNIT_SP, rowSp)
+                        setTextViewTextSize(timeIds[index], TypedValue.COMPLEX_UNIT_SP, rowSp)
+                    }
+                } else {
+                    setViewVisibility(rowId, View.GONE)
+                }
+            }
+            }
+            val fetchedTime = board?.fetchedAt?.let {
+                widgetTimeFormat.format(java.time.Instant.ofEpochMilli(it))
+            }
+            val updatedText = when {
+                fetchedTime == null -> "No data yet"
+                else -> {
+                    val full = "Updated $fetchedTime"
+                    if (footerMeasure(full) + 8 * density <= updatedWidthPx) full else fetchedTime
+                }
+            }
+            setTextViewText(R.id.widget_updated, updatedText)
             setTextColor(R.id.widget_updated, subtitleColor)
 
             setViewVisibility(
                 R.id.widget_arrow_left,
-                if (hasMultipleStops) View.VISIBLE else View.GONE,
+                if (canGoPrev) View.VISIBLE else View.GONE,
             )
             setViewVisibility(
                 R.id.widget_arrow_right,
-                if (hasMultipleStops) View.VISIBLE else View.GONE,
+                if (canGoNext) View.VISIBLE else View.GONE,
             )
-            if (hasMultipleStops) {
+            if (canGoPrev) {
                 setOnClickPendingIntent(
                     R.id.widget_arrow_left,
                     navigationIntent(context, appWidgetId, TravelWestWidgetReceiver.ACTION_PREVIOUS),
                 )
+            }
+            if (canGoNext) {
                 setOnClickPendingIntent(
                     R.id.widget_arrow_right,
                     navigationIntent(context, appWidgetId, TravelWestWidgetReceiver.ACTION_NEXT),
@@ -358,34 +487,14 @@ private object WidgetRenderer {
         }
     }
 
-    private fun metrics(board: info.travelwest.data.model.StopArrivals?): CharSequence {
-        val arrivals = board?.arrivals.orEmpty()
-        if (arrivals.isEmpty()) return "No arrivals reported"
-        val maxLines = 4
-        val text = StringBuilder()
-        arrivals.take(maxLines).forEachIndexed { index, arrival ->
-            if (index > 0) text.append('\n')
-            text.append(arrival.widgetLabel)
-        }
-        val spanned = SpannableString(text.toString())
-        var offset = 0
-        arrivals.take(maxLines).forEachIndexed { index, arrival ->
-            val label = arrival.widgetLabel
-            if (arrival.isLate) {
-                val end = offset + label.length
-                spanned.setSpan(ForegroundColorSpan(Color.parseColor("#FF5252")), offset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                spanned.setSpan(StyleSpan(Typeface.BOLD), offset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            offset += label.length + if (index < arrivals.take(maxLines).lastIndex) 1 else 0
-        }
-        return spanned
-    }
-
     private fun navigationIntent(context: Context, id: Int, action: String): PendingIntent {
-        val intent = Intent(context, TravelWestWidgetReceiver::class.java).apply {
-            this.action = action
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-        }
+        val intent = TravelWestWidgetReceiver.tokenize(
+            context,
+            Intent(context, TravelWestWidgetReceiver::class.java).apply {
+                this.action = action
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            },
+        )
         val requestCode = id * 2 + if (action == TravelWestWidgetReceiver.ACTION_NEXT) 1 else 0
         return PendingIntent.getBroadcast(
             context,
@@ -396,10 +505,13 @@ private object WidgetRenderer {
     }
 
     private fun refreshIntent(context: Context, id: Int): PendingIntent {
-        val intent = Intent(context, TravelWestWidgetReceiver::class.java).apply {
-            action = TravelWestWidgetReceiver.ACTION_REFRESH
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-        }
+        val intent = TravelWestWidgetReceiver.tokenize(
+            context,
+            Intent(context, TravelWestWidgetReceiver::class.java).apply {
+                action = TravelWestWidgetReceiver.ACTION_REFRESH
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            },
+        )
         return PendingIntent.getBroadcast(
             context,
             id * 3 + 2,

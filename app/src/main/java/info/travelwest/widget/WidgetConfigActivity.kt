@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -44,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,14 +55,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import info.travelwest.R
+import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.repository.AppGraph
 import info.travelwest.ui.theme.TravelWestTheme
+import info.travelwest.ui.util.abbreviatePlaceName
+import info.travelwest.ui.util.naturalStopOrder
+import info.travelwest.ui.util.stopDisplayName
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class WidgetConfigActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
@@ -81,11 +91,11 @@ class WidgetConfigActivity : ComponentActivity() {
                 ConfigScreen(
                     appWidgetId = appWidgetId,
                     onCancel = { finish() },
-                    onSave = { stopIds, colorMode, opacity ->
+                    onSave = { stopIds, colorMode, opacity, loop ->
                         // Saving must survive the screen leaving composition, so use Activity scope.
                         lifecycleScopeLaunch {
                             val preferences = AppGraph.widgetPreferences(this@WidgetConfigActivity)
-                            preferences.saveWidgetConfig(appWidgetId, stopIds, colorMode, opacity, 0)
+                            preferences.saveWidgetConfig(appWidgetId, stopIds, colorMode, opacity, loop, 0)
                             TravelWestWidgetUpdater.update(this@WidgetConfigActivity, appWidgetId)
                             setResult(
                                 RESULT_OK,
@@ -109,32 +119,62 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun ConfigScreen(
     appWidgetId: Int,
     onCancel: () -> Unit,
-    onSave: (List<String>, String, Int) -> Unit,
+    onSave: (List<String>, String, Int, Boolean) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var favourites by remember { mutableStateOf<List<StopPointEntity>>(emptyList()) }
+    var knownStops by remember { mutableStateOf<Map<String, StopPointEntity>>(emptyMap()) }
     var selected by remember { mutableStateOf<List<String>>(emptyList()) }
     var colorMode by remember { mutableStateOf("system") }
     var opacity by remember { mutableIntStateOf(50) }
+    var loop by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<StopPointEntity>>(emptyList()) }
+    var previewBoard by remember { mutableStateOf<StopArrivals?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
 
     LaunchedEffect(Unit) {
         val repository = AppGraph.repository(context)
         repository.initialize()
         favourites = repository.favouriteStops()
+        knownStops = favourites.associateBy { it.atcoCode }
         val preferences = AppGraph.widgetPreferences(context)
         val saved = preferences.getStopIds(appWidgetId)
-        val validFavouriteCodes = favourites.map { it.atcoCode }.toSet()
-        selected = if (saved.isNotEmpty()) {
-            saved.filter { it in validFavouriteCodes }
-        } else {
-            favourites.map { it.atcoCode }
-        }
+        selected = if (saved.isNotEmpty()) saved else favourites.map { it.atcoCode }
         colorMode = preferences.getColorMode(appWidgetId).let {
             if (it in setOf("light", "dark", "system")) it else "system"
         }
-        opacity = preferences.getOpacity(appWidgetId).let { if (it in setOf(0, 50, 100)) it else 50 }
+        opacity = preferences.getOpacity(appWidgetId).coerceIn(0, 100)
+        loop = preferences.getLoopForWidget(appWidgetId)
         isLoading = false
+    }
+
+    LaunchedEffect(selected.firstOrNull()) {
+        val code = selected.firstOrNull()
+        previewBoard = code?.let { stopCode ->
+            runCatching { AppGraph.repository(context).cachedBoard(stopCode, todayOnly = true) }.getOrNull()
+        }
+    }
+
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            searchResults = emptyList()
+        } else {
+            searchResults = runCatching { AppGraph.repository(context).searchStops(query) }
+                .getOrDefault(emptyList())
+            knownStops = knownStops + searchResults.associateBy { it.atcoCode }
+        }
+    }
+
+    fun moveItem(from: Int, to: Int) {
+        if (to !in selected.indices || from == to) return
+        val copy = selected.toMutableList()
+        copy.add(to, copy.removeAt(from))
+        selected = copy
+        dragAccum = 0f
     }
 
     Scaffold(
@@ -160,8 +200,7 @@ private fun ConfigScreen(
                         shape = CircleShape,
                     ) { Text("Cancel") }
                     Button(
-                        onClick = { onSave(selected, colorMode, opacity) },
-                        enabled = selected.isNotEmpty(),
+                        onClick = { onSave(selected, colorMode, opacity, loop) },
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = CircleShape,
                     ) { Text("Save") }
@@ -175,7 +214,14 @@ private fun ConfigScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                PreviewCard(favourites.firstOrNull { it.atcoCode == selected.firstOrNull() }, colorMode, opacity)
+                PreviewCard(
+                    stop = knownStops[selected.firstOrNull()],
+                    board = previewBoard,
+                    colorMode = colorMode,
+                    opacity = opacity,
+                    canGoPrev = loop && selected.size > 1,
+                    canGoNext = selected.size > 1,
+                )
             }
             item {
                 SettingsCard("Colour") {
@@ -187,75 +233,59 @@ private fun ConfigScreen(
                 }
             }
             item {
-                SettingsCard("Opacity") {
-                    SegmentedSelector(
-                        options = listOf("0" to "0%", "50" to "50%", "100" to "100%"),
-                        selected = opacity.toString(),
-                        onSelect = { opacity = it.toInt() },
+                SettingsCard("Opacity: $opacity%") {
+                    androidx.compose.material3.Slider(
+                        value = opacity.toFloat(),
+                        onValueChange = { opacity = (it / 10f).roundToInt() * 10 },
+                        valueRange = 0f..100f,
+                        steps = 9,
                     )
                 }
             }
             item {
-                SettingsCard("Stops (in widget order)") {
-                    if (favourites.isEmpty()) {
-                        Text(
-                            text = "You have no favourite stops yet. Add some from the app first.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                SettingsCard("Selected stops (drag to reorder)") {
+                    if (selected.isEmpty()) {
+                        Text("No stops selected.", style = MaterialTheme.typography.bodyMedium)
                     } else {
-                        favourites.forEach { stop ->
-                            val isSelected = stop.atcoCode in selected
-                            val selectedIndex = selected.indexOf(stop.atcoCode)
+                        selected.forEachIndexed { index, code ->
+                            val stop = knownStops[code]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        selected = if (isSelected) {
-                                            selected - stop.atcoCode
-                                        } else {
-                                            selected + stop.atcoCode
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (draggingIndex == index) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(checked = isSelected, onCheckedChange = null)
-                                Spacer(Modifier.width(4.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stop.commonName,
-                                        fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(text = stop.atcoCode, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (isSelected) {
-                                    IconButton(
-                                        onClick = {
-                                            if (selectedIndex > 0) {
-                                                val copy = selected.toMutableList()
-                                                val tmp = copy[selectedIndex]
-                                                copy[selectedIndex] = copy[selectedIndex - 1]
-                                                copy[selectedIndex - 1] = tmp
-                                                selected = copy
+                                Icon(
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = "Drag to reorder",
+                                    modifier = Modifier.pointerInput(index) {
+                                        detectDragGestures(
+                                            onDragStart = { draggingIndex = index; dragAccum = 0f },
+                                            onDragEnd = { draggingIndex = -1; dragAccum = 0f },
+                                            onDragCancel = { draggingIndex = -1; dragAccum = 0f },
+                                        ) { _, amount ->
+                                            dragAccum += amount.y
+                                            when {
+                                                dragAccum >= rowHeightPx && index < selected.lastIndex -> moveItem(index, index + 1)
+                                                dragAccum <= -rowHeightPx && index > 0 -> moveItem(index, index - 1)
                                             }
-                                        },
-                                        enabled = selectedIndex > 0,
-                                    ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move up") }
-                                    IconButton(
-                                        onClick = {
-                                            if (selectedIndex < selected.lastIndex) {
-                                                val copy = selected.toMutableList()
-                                                val tmp = copy[selectedIndex]
-                                                copy[selectedIndex] = copy[selectedIndex + 1]
-                                                copy[selectedIndex + 1] = tmp
-                                                selected = copy
-                                            }
-                                        },
-                                        enabled = selectedIndex < selected.lastIndex,
-                                    ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move down") }
+                                        }
+                                    },
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stop?.let { stopDisplayName(it) } ?: code,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                IconButton(onClick = { selected = selected.filterNot { it == code } }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Remove stop")
                                 }
                             }
                         }
@@ -263,41 +293,212 @@ private fun ConfigScreen(
                 }
             }
             item {
-                Text(
-                    text = "Tip: the widget shows live arrival times. Use the ‹ and › arrows on the widget to move between the stops in the order above.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SettingsCard("Add a stop") {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search any stop name or code") },
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val candidates = (if (query.isBlank()) favourites else searchResults)
+                        .filterNot { it.atcoCode in selected }
+                        .let { if (query.isBlank()) it else it.sortedWith(naturalStopOrder) }
+                    if (candidates.isEmpty() && query.isNotBlank()) {
+                        Text("No stops found.", style = MaterialTheme.typography.bodySmall)
+                    } else if (candidates.isNotEmpty()) {
+                        candidates.take(8).forEach { stop ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selected = selected + stop.atcoCode
+                                        query = ""
+                                    }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stopDisplayName(stop),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(Icons.Default.Add, contentDescription = "Add stop")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                SettingsCard("Looping") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { loop = !loop },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = loop, onCheckedChange = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Loop through stops with the arrows")
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PreviewCard(stop: StopPointEntity?, colorMode: String, opacity: Int) {
+private fun PreviewCard(
+    stop: StopPointEntity?,
+    board: StopArrivals?,
+    colorMode: String,
+    opacity: Int,
+    canGoPrev: Boolean,
+    canGoNext: Boolean,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val dark = when (colorMode) {
         "dark" -> true
         "light" -> false
         else -> androidx.compose.foundation.isSystemInDarkTheme()
     }
-    val bg = if (dark) Color(0xFF0B1F52) else Color(0xFFF0F5FC)
+    val alpha = when (opacity) {
+        0 -> 0
+        100 -> 254
+        else -> ((opacity.coerceIn(0, 100) / 100f) * 254).toInt().coerceIn(1, 254)
+    }
+    val rgb = if (dark) 0x0B1F52 else 0xF0F5FC
+    val bg = Color((alpha shl 24) or (rgb and 0x00FFFFFF))
     val fg = if (dark) Color.White else Color(0xFF0B1F52)
+    val sub = if (dark) Color(0xFFC2D8FC) else Color(0xFF3B5B88)
+    val timeFormat = remember {
+        java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+            .withZone(java.time.ZoneId.systemDefault())
+    }
+
     Column {
-        Text("Preview", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
+        Text(
+            "Preview",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
+                .height(178.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(bg.copy(alpha = if (opacity == 0) 0.05f else opacity / 100f))
-                .padding(20.dp),
-            contentAlignment = Alignment.Center,
+                .background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(
+                            Color(0xFF06102B),
+                            Color(0xFF0B1F52),
+                            Color(0xFF1565C0),
+                        ),
+                    ),
+                ),
         ) {
-            Column {
-                Text(text = stop?.commonName ?: "TravelWest Live", color = fg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text(text = "39  Keynsham & Bristol  3 min", color = fg.copy(alpha = 0.75f), fontSize = 12.sp)
-                Text(text = "U3  Bath Spa University  8 min", color = fg.copy(alpha = 0.75f), fontSize = 12.sp)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(0.8f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(bg)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (canGoPrev) "‹" else "",
+                        color = fg,
+                        fontSize = 22.sp,
+                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
+                    )
+                    Text(
+                        text = abbreviatePlaceName(board?.stopName ?: stop?.commonName ?: "TravelWest Live"),
+                        color = fg,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (canGoNext) "›" else "",
+                        color = fg,
+                        fontSize = 22.sp,
+                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                val arrivals = board?.arrivals.orEmpty().take(3)
+                if (arrivals.isEmpty()) {
+                    Text(
+                        "No arrivals reported",
+                        color = sub,
+                        fontSize = 10.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                } else {
+                    arrivals.forEach { arrival ->
+                        val color = if (arrival.isLate) Color(0xFFFF5252) else sub
+                        val weight = if (arrival.isLate) {
+                            androidx.compose.ui.text.font.FontWeight.Bold
+                        } else {
+                            androidx.compose.ui.text.font.FontWeight.Normal
+                        }
+                        val time = if (arrival.isCancelled) "Cancelled"
+                        else arrival.countdownTargetEpochMs?.let {
+                            timeFormat.format(java.time.Instant.ofEpochMilli(it))
+                        } ?: "—"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = arrival.lineName.ifBlank { "?" },
+                                color = color,
+                                fontWeight = weight,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                modifier = Modifier.width(24.dp),
+                            )
+                            Text(
+                                text = abbreviatePlaceName(
+                                    arrival.headsign.ifBlank {
+                                        if (arrival.isTimetabled) "Timetabled" else ""
+                                    },
+                                ),
+                                color = color,
+                                fontWeight = weight,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = time,
+                                color = color,
+                                fontWeight = weight,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = board?.fetchedAt?.let { "Updated ${timeFormat.format(java.time.Instant.ofEpochMilli(it))}" }
+                            ?: "No data yet",
+                        color = sub,
+                        fontSize = 9.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("↻", color = fg, fontSize = 16.sp)
+                }
             }
         }
     }

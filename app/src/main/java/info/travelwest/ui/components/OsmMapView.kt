@@ -1,8 +1,13 @@
 package info.travelwest.ui.components
 
 import android.content.Context
-import android.os.SystemClock
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Point
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RotateDrawable
 import android.view.Gravity
@@ -10,6 +15,7 @@ import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +32,7 @@ import info.travelwest.AppConstants
 import info.travelwest.R
 import info.travelwest.data.local.AppColorTheme
 import info.travelwest.data.model.BusOnMap
+import info.travelwest.data.model.MapPoint
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.ui.util.LineColors
 import info.travelwest.ui.util.UserLocation
@@ -36,10 +43,26 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import kotlin.math.abs
+
+private const val BOUNDS_REPORT_MIN_MS = 200L
+private const val BOUNDS_MOVE_FRACTION = 0.2
+private const val ZOOM_TICK_MIN_MS = 100L
+
+private class BoundsReportState {
+    var lastAt = 0L
+    var south = Double.NaN
+    var north = Double.NaN
+    var west = Double.NaN
+    var east = Double.NaN
+}
 
 private class MapCallbacks {
     var onBoundsChanged: ((Double, Double, Double, Double) -> Unit)? = null
     var onStopClick: ((String) -> Unit)? = null
+    var onClusterClick: ((List<StopPointEntity>) -> Unit)? = null
+    var onBusClick: ((BusOnMap) -> Unit)? = null
     var onUserPan: ((GeoPoint, Double) -> Unit)? = null
     var onCameraChanged: ((GeoPoint, Double) -> Unit)? = null
 }
@@ -55,6 +78,11 @@ fun OsmMapView(
     stops: List<StopPointEntity> = emptyList(),
     favouriteCodes: Set<String> = emptySet(),
     buses: List<BusOnMap> = emptyList(),
+    routeGeometry: List<List<MapPoint>> = emptyList(),
+    routeColor: Int? = null,
+    selectedStopCode: String? = null,
+    alwaysFullStopIcons: Boolean = false,
+    clusteringEnabled: Boolean = true,
     appColorTheme: AppColorTheme = AppColorTheme.TRAVELWEST,
     userLocation: UserLocation? = null,
     center: GeoPoint = GeoPoint(AppConstants.DEFAULT_LAT, AppConstants.DEFAULT_LON),
@@ -63,16 +91,22 @@ fun OsmMapView(
     followUser: Boolean = false,
     onBoundsChanged: (Double, Double, Double, Double) -> Unit = { _, _, _, _ -> },
     onStopClick: (String) -> Unit = {},
+    onClusterClick: (List<StopPointEntity>) -> Unit = {},
+    onBusClick: (BusOnMap) -> Unit = {},
     onUserPan: (GeoPoint, Double) -> Unit = { _, _ -> },
     onCameraChanged: (GeoPoint, Double) -> Unit = { _, _ -> },
 ) {
     val currentBounds by rememberUpdatedState(onBoundsChanged)
     val currentStopClick by rememberUpdatedState(onStopClick)
+    val currentClusterClick by rememberUpdatedState(onClusterClick)
+    val currentBusClick by rememberUpdatedState(onBusClick)
     val currentUserPan by rememberUpdatedState(onUserPan)
     val currentCameraChanged by rememberUpdatedState(onCameraChanged)
     val callbacks = remember { MapCallbacks() }
     callbacks.onBoundsChanged = currentBounds
     callbacks.onStopClick = currentStopClick
+    callbacks.onClusterClick = currentClusterClick
+    callbacks.onBusClick = currentBusClick
     callbacks.onUserPan = currentUserPan
     callbacks.onCameraChanged = currentCameraChanged
 
@@ -82,6 +116,15 @@ fun OsmMapView(
     val lastFollowedLocation = remember { mutableStateOf<UserLocation?>(null) }
     val lastAppliedCenter = remember { mutableStateOf<GeoPoint?>(null) }
     val ignoreFollowUntil = remember { mutableLongStateOf(0L) }
+    // Camera movement (pan/zoom) must re-run the AndroidView update block so marker
+    // clustering is recalculated. Main map gets this via ViewModel state; detail map
+    // has no such observer, so trigger it locally.
+    val cameraTick = remember { mutableIntStateOf(0) }
+    val boundsReport = remember { BoundsReportState() }
+    val lastZoomTickAt = remember { mutableLongStateOf(0L) }
+
+    // Subscribe this composable to camera events.
+    val cameraTickValue = cameraTick.intValue
 
     AndroidView(
         // osmdroid draws a margin of tiles beyond the view bounds while panning.
@@ -108,17 +151,25 @@ fun OsmMapView(
                 controller.setCenter(center)
                 addMapListener(object : MapListener {
                     override fun onScroll(event: ScrollEvent?): Boolean {
-                        reportBounds(this@apply, callbacks)
+                        // Panning moves every marker by the same screen offset, so the
+                        // clustering result is unchanged. Rebuilding markers here was
+                        // the cause of lag during gesture-driven panning.
+                        reportBounds(this@apply, callbacks, boundsReport)
                         return false
                     }
                     override fun onZoom(event: ZoomEvent?): Boolean {
-                        reportBounds(this@apply, callbacks)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastZoomTickAt.longValue >= ZOOM_TICK_MIN_MS) {
+                            lastZoomTickAt.longValue = now
+                            cameraTick.intValue++
+                        }
+                        reportBounds(this@apply, callbacks, boundsReport)
                         return false
                     }
                 })
                 mapViewState.value = this
                 // Report the initial viewport once laid out.
-                post { reportBounds(this, callbacks) }
+                post { reportBounds(this, callbacks, boundsReport, force = true) }
             }
         },
         update = { mapView ->
@@ -128,9 +179,9 @@ fun OsmMapView(
                     val target = userLocation?.let { GeoPoint(it.latitude, it.longitude) } ?: center
                     lastAppliedCenter.value = target
                     // One combined animation avoids two controllers fighting each other.
-                    mapView.controller.animateTo(target, LOCATION_ZOOM, 700L)
+                    mapView.controller.animateTo(target, AppConstants.LOCATION_ZOOM, AppConstants.MAP_ANIMATION_MS)
                     // Follow mode must not call setCenter while the animation is running.
-                    ignoreFollowUntil.longValue = SystemClock.elapsedRealtime() + 800L
+                    ignoreFollowUntil.longValue = SystemClock.elapsedRealtime() + AppConstants.FOLLOW_SUPPRESS_MS
                 }
                 followUser -> {
                     if (SystemClock.elapsedRealtime() >= ignoreFollowUntil.longValue) {
@@ -153,7 +204,20 @@ fun OsmMapView(
                     }
                 }
             }
-            renderMarkers(mapView, stops, favouriteCodes, buses, appColorTheme, callbacks)
+            renderMarkers(
+                mapView,
+                stops,
+                favouriteCodes,
+                buses,
+                routeGeometry,
+                routeColor,
+                selectedStopCode,
+                alwaysFullStopIcons,
+                clusteringEnabled,
+                cameraTickValue,
+                appColorTheme,
+                callbacks,
+            )
             renderUserLocation(mapView, userLocation)
         },
     )
@@ -169,17 +233,106 @@ fun OsmMapView(
     }
 }
 
-private fun reportBounds(mapView: MapView, callbacks: MapCallbacks) {
+/** Reports the viewport only after a meaningful move, avoiding a DB query per frame. */
+private fun reportBounds(
+    mapView: MapView,
+    callbacks: MapCallbacks,
+    state: BoundsReportState,
+    force: Boolean = false,
+) {
     val box = mapView.boundingBox ?: return
+    val now = SystemClock.elapsedRealtime()
+    val latSpan = (box.latNorth - box.latSouth).coerceAtLeast(1e-6)
+    val lonSpan = (box.lonEast - box.lonWest).coerceAtLeast(1e-6)
+    val moved = state.south.isNaN() ||
+        abs(box.latSouth - state.south) > latSpan * BOUNDS_MOVE_FRACTION ||
+        abs(box.latNorth - state.north) > latSpan * BOUNDS_MOVE_FRACTION ||
+        abs(box.lonWest - state.west) > lonSpan * BOUNDS_MOVE_FRACTION ||
+        abs(box.lonEast - state.east) > lonSpan * BOUNDS_MOVE_FRACTION
+    if (!force && (!moved || now - state.lastAt < BOUNDS_REPORT_MIN_MS)) return
+    state.lastAt = now
+    state.south = box.latSouth
+    state.north = box.latNorth
+    state.west = box.lonWest
+    state.east = box.lonEast
     callbacks.onBoundsChanged?.invoke(box.latSouth, box.latNorth, box.lonWest, box.lonEast)
     val c = mapView.mapCenter
     callbacks.onCameraChanged?.invoke(GeoPoint(c.latitude, c.longitude), mapView.zoomLevelDouble)
 }
 
-private const val LOCATION_ZOOM = 17.5
 
-/** Non-favourite stops become dots once the map is zoomed in beyond this level. */
-private const val SIMPLE_STOP_ZOOM = 15.0
+
+private data class ProjectedStop(val stop: StopPointEntity, val x: Double, val y: Double)
+
+/** Keeps running sums so the centre is O(1) instead of recomputing an average per stop. */
+private class ProjectedCluster(first: ProjectedStop) {
+    val items = mutableListOf(first)
+    private var sumX = first.x
+    private var sumY = first.y
+
+    val centreX get() = sumX / items.size
+    val centreY get() = sumY / items.size
+
+    fun add(stop: ProjectedStop) {
+        items.add(stop)
+        sumX += stop.x
+        sumY += stop.y
+    }
+}
+
+/** Groups stops by screen-space proximity so overlapping markers become clusters. */
+private fun clusterStops(
+    mapView: MapView,
+    stops: List<StopPointEntity>,
+    thresholdPx: Int,
+): List<List<StopPointEntity>> {
+    if (!mapView.isLayoutOccurred || mapView.height < 48) return stops.map { listOf(it) }
+    val projected = stops.map { stop ->
+        val point = Point()
+        mapView.projection.toPixels(GeoPoint(stop.latitude, stop.longitude), point)
+        ProjectedStop(stop, point.x.toDouble(), point.y.toDouble())
+    }
+    val thresholdSq = thresholdPx.toDouble() * thresholdPx
+    val clusters = mutableListOf<ProjectedCluster>()
+    projected.forEach { item ->
+        val target = clusters.firstOrNull { cluster ->
+            val dx = item.x - cluster.centreX
+            val dy = item.y - cluster.centreY
+            dx * dx + dy * dy < thresholdSq
+        }
+        if (target != null) target.add(item) else clusters.add(ProjectedCluster(item))
+    }
+    return clusters.map { cluster -> cluster.items.map { it.stop } }
+}
+
+private val clusterIconCache = mutableMapOf<Triple<Int, Boolean, Float>, BitmapDrawable>()
+
+/** Draws a numbered circle; gold when the cluster contains a favourite stop. */
+private fun clusterIcon(context: Context, count: Int, hasFavourite: Boolean): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val key = Triple(count, hasFavourite, density)
+    clusterIconCache[key]?.let { return it }
+    val size = (46 * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val radius = size / 2f - 2 * density
+    paint.color = if (hasFavourite) android.graphics.Color.parseColor("#F9A825")
+    else android.graphics.Color.parseColor("#1565C0")
+    canvas.drawCircle(size / 2f, size / 2f, radius, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2 * density
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(size / 2f, size / 2f, radius, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = android.graphics.Color.WHITE
+    paint.textAlign = Paint.Align.CENTER
+    paint.textSize = 17 * density
+    val text = count.toString()
+    val metrics = paint.fontMetrics
+    canvas.drawText(text, size / 2f, size / 2f - (metrics.ascent + metrics.descent) / 2f, paint)
+    return BitmapDrawable(context.resources, bitmap).also { clusterIconCache[key] = it }
+}
 
 private val userMarkerByMap = java.util.WeakHashMap<MapView, Marker>()
 private val lastUserLocationByMap = java.util.WeakHashMap<MapView, UserLocation?>()
@@ -199,6 +352,9 @@ private fun renderUserLocation(mapView: MapView, location: UserLocation?) {
         position = GeoPoint(location.latitude, location.longitude)
         title = null
         infoWindow = null
+        setPanToView(false)
+        // Let taps pass through to any stop marker underneath this pin.
+        setOnMarkerClickListener { _, _ -> false }
         icon = ContextCompat.getDrawable(mapView.context, R.drawable.ic_my_location)
         rotation = location.heading
         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -210,14 +366,22 @@ private fun renderUserLocation(mapView: MapView, location: UserLocation?) {
 
 /** Markers we added ourselves, so we never touch osmdroid's internal tile overlay. */
 private val markersByMap = java.util.WeakHashMap<MapView, MutableList<Marker>>()
+private val routeLinesByMap = java.util.WeakHashMap<MapView, List<Polyline>>()
 
 /** Last rendered inputs, to avoid invalidating the map on unrelated recompositions. */
 private data class RenderInputs(
     val stops: List<StopPointEntity>,
     val favourites: Set<String>,
     val buses: List<BusOnMap>,
+    val routeGeometry: List<List<MapPoint>>,
+    val routeColor: Int?,
+    val selectedStopCode: String?,
     val theme: AppColorTheme,
     val zoomLevel: Int,
+    val clusterThresholdPx: Int,
+    val alwaysFullStopIcons: Boolean,
+    val clusteringEnabled: Boolean,
+    val cameraTick: Int,
 )
 private val inputsByMap = java.util.WeakHashMap<MapView, RenderInputs>()
 
@@ -226,10 +390,30 @@ private fun renderMarkers(
     stops: List<StopPointEntity>,
     favouriteCodes: Set<String>,
     buses: List<BusOnMap>,
+    routeGeometry: List<List<MapPoint>>,
+    routeColor: Int?,
+    selectedStopCode: String?,
+    alwaysFullStopIcons: Boolean,
+    clusteringEnabled: Boolean,
+    cameraTick: Int,
     appColorTheme: AppColorTheme,
     callbacks: MapCallbacks,
 ) {
-    val inputs = RenderInputs(stops, favouriteCodes, buses, appColorTheme, mapView.zoomLevelDouble.toInt())
+    val clusterDistancePx = (AppConstants.CLUSTER_DISTANCE_DP * mapView.context.resources.displayMetrics.density).toInt()
+    val inputs = RenderInputs(
+        stops,
+        favouriteCodes,
+        buses,
+        routeGeometry,
+        routeColor,
+        selectedStopCode,
+        appColorTheme,
+        (mapView.zoomLevelDouble * 2).toInt(),
+        clusterDistancePx,
+        alwaysFullStopIcons,
+        clusteringEnabled,
+        cameraTick,
+    )
     if (inputsByMap[mapView] == inputs) return
     inputsByMap[mapView] = inputs
 
@@ -237,34 +421,69 @@ private fun renderMarkers(
     markersByMap[mapView]?.let { overlays.removeAll(it) }
     val added = mutableListOf<Marker>()
 
-    val zoomedOut = mapView.zoomLevelDouble < SIMPLE_STOP_ZOOM
-    stops.forEach { stop ->
-        val isFavourite = stop.atcoCode in favouriteCodes
-        val marker = Marker(mapView).apply {
-            position = GeoPoint(stop.latitude, stop.longitude)
-            title = stop.commonName
-            snippet = listOfNotNull(stop.street, stop.indicator, stop.atcoCode).joinToString(" · ")
-            val useDot = zoomedOut && !isFavourite
-            icon = ContextCompat.getDrawable(
-                mapView.context,
-                when {
-                    isFavourite -> R.drawable.ic_bus_stop_favourite
-                    useDot -> R.drawable.ic_stop_dot
-                    else -> R.drawable.ic_bus_stop
-                },
-            )
-            if (useDot) {
+    val zoomedOut = !alwaysFullStopIcons && mapView.zoomLevelDouble < AppConstants.SIMPLE_STOP_ZOOM
+    val clusters = if (clusteringEnabled) {
+        clusterStops(mapView, stops, clusterDistancePx)
+    } else {
+        stops.map { listOf(it) }
+    }
+    clusters.forEach { cluster ->
+        if (cluster.size == 1) {
+            val stop = cluster.first()
+            val isFavourite = stop.atcoCode in favouriteCodes
+            val isSelected = stop.atcoCode == selectedStopCode
+            val marker = Marker(mapView).apply {
+                position = GeoPoint(stop.latitude, stop.longitude)
+                if (isSelected) {
+                    // The current stop is the only stop marker that shows its code.
+                    title = stop.atcoCode
+                    snippet = stop.commonName
+                } else {
+                    title = stop.commonName
+                    snippet = listOfNotNull(stop.street, stop.indicator).joinToString(" · ")
+                    infoWindow = null
+                }
+                val useDot = zoomedOut && !isFavourite
+                icon = ContextCompat.getDrawable(
+                    mapView.context,
+                    when {
+                        isFavourite -> R.drawable.ic_bus_stop_favourite
+                        useDot -> R.drawable.ic_stop_dot
+                        else -> R.drawable.ic_bus_stop
+                    },
+                )
+                if (useDot) {
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                } else {
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+                if (!isSelected) {
+                    setOnMarkerClickListener { _, _ ->
+                        callbacks.onStopClick?.invoke(stop.atcoCode)
+                        true
+                    }
+                }
+            }
+            overlays.add(marker)
+            added.add(marker)
+        } else {
+            val hasFavourite = cluster.any { it.atcoCode in favouriteCodes }
+            val lat = cluster.map { it.latitude }.average()
+            val lon = cluster.map { it.longitude }.average()
+            val marker = Marker(mapView).apply {
+                position = GeoPoint(lat, lon)
+                title = "${cluster.size} stop${if (cluster.size == 1) "" else "s"} in this area"
+                infoWindow = null
+                icon = clusterIcon(mapView.context, cluster.size, hasFavourite)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            } else {
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                setOnMarkerClickListener { _, _ ->
+                    callbacks.onClusterClick?.invoke(cluster)
+                    true
+                }
             }
-            setOnMarkerClickListener { _, _ ->
-                callbacks.onStopClick?.invoke(stop.atcoCode)
-                true
-            }
+            overlays.add(marker)
+            added.add(marker)
         }
-        overlays.add(marker)
-        added.add(marker)
     }
 
     buses.forEach { bus ->
@@ -293,12 +512,13 @@ private fun renderMarkers(
                         this.level = level
                     }
                 }
-            arrow(R.drawable.ic_arrow_outer, tint = true)?.let {
-                outerArrowIndex = layers.size
-                layers.add(it)
-            }
+            // Same bounds and rotation for both layers keeps the border concentric.
             arrow(R.drawable.ic_arrow_inner, tint = false)?.let {
                 innerArrowIndex = layers.size
+                layers.add(it)
+            }
+            arrow(R.drawable.ic_arrow_outline, tint = true)?.let {
+                outerArrowIndex = layers.size
                 layers.add(it)
             }
         }
@@ -308,27 +528,47 @@ private fun renderMarkers(
             if (layers.size > 1) {
                 setLayerSize(1, (36 * density).toInt(), (44 * density).toInt())
             }
-            if (outerArrowIndex >= 0) {
-                val outer = (14 * density).toInt()
-                setLayerSize(outerArrowIndex, outer, outer)
-                setLayerGravity(outerArrowIndex, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            }
+            val arrowSize = (14 * density).toInt()
             if (innerArrowIndex >= 0) {
-                val inner = (10 * density).toInt()
-                setLayerSize(innerArrowIndex, inner, inner)
+                setLayerSize(innerArrowIndex, arrowSize, arrowSize)
                 setLayerGravity(innerArrowIndex, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            }
+            if (outerArrowIndex >= 0) {
+                setLayerSize(outerArrowIndex, arrowSize, arrowSize)
+                setLayerGravity(outerArrowIndex, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             }
         }
         val marker = Marker(mapView).apply {
             position = GeoPoint(bus.latitude, bus.longitude)
-            title = "Bus ${bus.vehicleId} (${bus.lineName})"
+            // The vehicle code appears only in this tooltip.
+            title = bus.vehicleId.ifBlank { "Bus" }
+            snippet = "Line ${bus.lineName}"
             icon = busIcon
             // Bus body ends around 29/44 of the icon height, so anchor there.
             setAnchor(Marker.ANCHOR_CENTER, 29f / 44f)
+            setOnMarkerClickListener { _, _ ->
+                callbacks.onBusClick?.invoke(bus)
+                showInfoWindow()
+                true
+            }
         }
         overlays.add(marker)
         added.add(marker)
     }
+
+    routeLinesByMap[mapView]?.let { overlays.removeAll(it) }
+    val lines = routeGeometry.filter { it.size > 1 }.map { segment ->
+        Polyline(mapView).apply {
+            outlinePaint.color = routeColor ?: android.graphics.Color.parseColor("#1565C0")
+            outlinePaint.strokeWidth = 5f
+            setPoints(segment.map { GeoPoint(it.latitude, it.longitude) })
+            // Tapping the line should not open an empty info window.
+            infoWindow = null
+            setOnClickListener { _, _, _ -> true }
+        }
+    }
+    overlays.addAll(lines)
+    routeLinesByMap[mapView] = lines
 
     markersByMap[mapView] = added
     mapView.invalidate()

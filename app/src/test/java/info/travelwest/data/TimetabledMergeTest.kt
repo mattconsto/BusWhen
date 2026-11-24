@@ -1,0 +1,40 @@
+package info.travelwest.data
+
+import info.travelwest.data.model.ArrivalInfo
+import info.travelwest.data.repository.mergeTimetabledArrivals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class TimetabledMergeTest {
+    private fun arrival(line: String, time: Long, timetabled: Boolean = false) = ArrivalInfo(
+        lineName = line,
+        headsign = "",
+        scheduledEpochMs = time,
+        expectedEpochMs = null,
+        vehicleId = null,
+        isLate = false,
+        isDue = false,
+        countdownMinutes = 0,
+        isTimetabled = timetabled,
+    )
+
+    @Test
+    fun timetabledRowsFollowTheLastLiveBus() {
+        val live = listOf(arrival("1", 100_000L), arrival("1", 200_000L))
+        val timetabled = listOf(
+            arrival("1", 150_000L, true), // duplicates a live bus window
+            arrival("1", 350_000L, true),
+            arrival("39", 400_000L, true),
+        )
+        val merged = mergeTimetabledArrivals(live, timetabled)
+        assertEquals(listOf(100_000L, 200_000L, 350_000L, 400_000L), merged.map { it.scheduledEpochMs })
+        assertEquals(false, merged[0].isTimetabled)
+        assertEquals(true, merged[2].isTimetabled)
+    }
+
+    @Test
+    fun withNoLiveBusesAllTimetabledRowsAreShown() {
+        val timetabled = listOf(arrival("X", 100L, true), arrival("X", 200L, true))
+        assertEquals(2, mergeTimetabledArrivals(emptyList(), timetabled).size)
+    }
+}
