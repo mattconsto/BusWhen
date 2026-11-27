@@ -38,5 +38,7 @@ interface RouteApiService {
 /** Live timetable data on the jp-api host. */
 interface TimetableApiService {
     @GET("api/bods/timetables/stop/{atcoCode}")
-    suspend fun getStopTimetable(@Path("atcoCode") atcoCode: String): List<TimetableEntryDto>
+    suspend fun getStopTimetable(
+        @Path("atcoCode") atcoCode: String,
+    ): List<TimetableEntryDto>
 }

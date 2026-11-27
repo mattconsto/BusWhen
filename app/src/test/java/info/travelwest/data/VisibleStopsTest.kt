@@ -7,12 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VisibleStopsTest {
-    private fun stop(code: String) = StopPointEntity(
-        atcoCode = code,
-        commonName = "Stop $code",
-        latitude = 51.4,
-        longitude = -2.6,
-    )
+    private fun stop(code: String) =
+        StopPointEntity(
+            atcoCode = code,
+            commonName = "Stop $code",
+            latitude = 51.4,
+            longitude = -2.6,
+        )
 
     @Test
     fun favouritesAreAlwaysKept() {

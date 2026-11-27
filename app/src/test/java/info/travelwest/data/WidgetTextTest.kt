@@ -8,17 +8,17 @@ import org.junit.Test
 class WidgetTextTest {
     @Test
     fun abbreviatesCommonSuffixes() {
-        assertEquals("Nile St.", abbreviatePlaceName("Nile Street"))
-        assertEquals("Bus Stn.", abbreviatePlaceName("Bus Station"))
-        assertEquals("Sladebrook Ct.", abbreviatePlaceName("Sladebrook Court"))
-        assertEquals("High Grv. Rd.", abbreviatePlaceName("High Grove Road"))
+        assertEquals("Nile St", abbreviatePlaceName("Nile Street"))
+        assertEquals("Bus Stn", abbreviatePlaceName("Bus Station"))
+        assertEquals("Sladebrook Ct", abbreviatePlaceName("Sladebrook Court"))
+        assertEquals("High Grv Rd", abbreviatePlaceName("High Grove Road"))
     }
 
     @Test
     fun onlyWholeWordsAndLeavesOtherTextAlone() {
         assertEquals("The Weston", abbreviatePlaceName("The Weston"))
         assertEquals("Streetsville", abbreviatePlaceName("Streetsville"))
-        assertEquals("St James's Pde.", abbreviatePlaceName("St James's Parade"))
+        assertEquals("St James's Pde", abbreviatePlaceName("St James's Parade"))
     }
 
     @Test
@@ -30,7 +30,7 @@ class WidgetTextTest {
     @Test
     fun abbreviatesOnlyWhenTooNarrow() {
         val fitted = fitWidgetText("Sladebrook Court", 100f) { it.length * 10f }
-        assertEquals("Sladebrook Ct.", fitted)
+        assertEquals("Sladebrook Ct", fitted)
     }
 
     @Test

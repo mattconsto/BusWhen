@@ -17,12 +17,13 @@ class NaptanSyncWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): Result = runCatching {
-        val repository = AppGraph.repository(applicationContext)
-        repository.initialize()
-        repository.syncNaptanFromNetwork()
-        Result.success()
-    }.getOrElse { Result.retry() }
+    override suspend fun doWork(): Result =
+        runCatching {
+            val repository = AppGraph.repository(applicationContext)
+            repository.initialize()
+            repository.syncNaptanFromNetwork()
+            Result.success()
+        }.getOrElse { Result.retry() }
 
     companion object {
         private const val WORK_NAME = "naptan_weekly_sync"
@@ -34,16 +35,17 @@ class NaptanSyncWorker(
                 manager.cancelUniqueWork(WORK_NAME)
                 return
             }
-            val request = PeriodicWorkRequestBuilder<NaptanSyncWorker>(
-                interval.days,
-                TimeUnit.DAYS,
-            )
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
+            val request =
+                PeriodicWorkRequestBuilder<NaptanSyncWorker>(
+                    interval.days,
+                    TimeUnit.DAYS,
                 )
-                .build()
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(NetworkType.CONNECTED)
+                            .build(),
+                    )
+                    .build()
             manager.enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.UPDATE,

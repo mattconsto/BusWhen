@@ -11,102 +11,115 @@ data class NaptanParseResult(
     val revisionNumber: String?,
 )
 
+private val LOCALITY_TAGS = setOf("LocalityName", "Suburb", "Town")
+
 /**
  * Streaming parser for the NaPTAN AccessNodes XML feed. Uses the platform
  * XmlPullParser so the whole 22 MB document is never held in memory at once.
  */
 object NaptanParser {
+    private class ParseState {
+        val stops = ArrayList<StopPointEntity>()
+        var creation: String? = null
+        var revision: String? = null
+    }
 
     fun parse(input: InputStream): NaptanParseResult {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setInput(input, "UTF-8")
 
-        val stops = ArrayList<StopPointEntity>()
-        var creation: String? = null
-        var revision: String? = null
-
+        val state = ParseState()
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG) {
-                when (parser.name) {
-                    "NaPTAN" -> {
-                        creation = parser.getAttributeValue(null, "CreationDateTime")
-                        revision = parser.getAttributeValue(null, "RevisionNumber")
-                    }
-                    "StopPoint" -> {
-                        val status = parser.getAttributeValue(null, "Status")
-                        if (status == null || status.equals("active", ignoreCase = true)) {
-                            parseStopPoint(parser)?.let(stops::add)
-                        } else {
-                            skipElement(parser)
-                        }
-                    }
-                }
-            }
+            if (event == XmlPullParser.START_TAG) handleStartTag(parser, state)
             event = parser.next()
         }
 
-        return NaptanParseResult(stops, creation, revision)
+        return NaptanParseResult(state.stops, state.creation, state.revision)
     }
 
-    /** Consumes tags through the matching </StopPoint> and returns a stop if it has valid coordinates. */
-    private fun parseStopPoint(parser: XmlPullParser): StopPointEntity? {
-        var atcoCode = ""
-        var naptanCode: String? = null
-        var commonName = ""
-        var street: String? = null
-        var indicator: String? = null
-        var locality: String? = null
-        var latitude: String? = null
-        var longitude: String? = null
+    private fun handleStartTag(
+        parser: XmlPullParser,
+        state: ParseState,
+    ) {
+        when (parser.name) {
+            "NaPTAN" -> {
+                state.creation = parser.getAttributeValue(null, "CreationDateTime")
+                state.revision = parser.getAttributeValue(null, "RevisionNumber")
+            }
+            "StopPoint" -> handleStopPoint(parser, state.stops)
+        }
+    }
+
+    private fun handleStopPoint(
+        parser: XmlPullParser,
+        stops: MutableList<StopPointEntity>,
+    ) {
+        val status = parser.getAttributeValue(null, "Status")
+        if (status == null || status.equals("active", ignoreCase = true)) {
+            parseStopPoint(parser)?.let(stops::add)
+        } else {
+            skipElement(parser)
+        }
+    }
+
+    /** Consumes tags through the matching </StopPoint>, keeping the first text of each field. */
+    private fun readStopFields(parser: XmlPullParser): Map<String, String> {
+        val values = LinkedHashMap<String, String>()
         var currentTag = ""
         var depth = 0
-
-        while (true) {
+        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     depth++
                     currentTag = parser.name
                 }
-                XmlPullParser.TEXT -> {
-                    val text = parser.text?.trim().takeUnless { it.isNullOrBlank() } ?: ""
-                    if (text.isNotEmpty()) {
-                        when (currentTag) {
-                            "AtcoCode" -> if (atcoCode.isEmpty()) atcoCode = text
-                            "NaptanCode" -> if (naptanCode == null) naptanCode = text
-                            "CommonName" -> if (commonName.isEmpty()) commonName = text
-                            "Street" -> if (street == null) street = text
-                            "Indicator" -> if (indicator == null) indicator = text
-                            "LocalityName", "Suburb", "Town" -> if (locality == null) locality = text
-                            "Latitude" -> if (latitude == null) latitude = text
-                            "Longitude" -> if (longitude == null) longitude = text
-                        }
-                    }
-                }
+                XmlPullParser.TEXT -> collectText(parser.text, currentTag, values)
                 XmlPullParser.END_TAG -> {
-                    if (parser.name == "StopPoint" && depth <= 1) break
+                    if (parser.name == "StopPoint" && depth <= 1) return values
                     depth--
                 }
-                XmlPullParser.END_DOCUMENT -> break
             }
             parser.next()
         }
+        return values
+    }
 
-        val lat = latitude?.toDoubleOrNull() ?: return null
-        val lon = longitude?.toDoubleOrNull() ?: return null
-        if (atcoCode.isBlank() || commonName.isBlank()) return null
-        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+    private fun collectText(
+        text: String?,
+        tag: String,
+        values: MutableMap<String, String>,
+    ) {
+        val trimmed = text?.trim().orEmpty()
+        if (trimmed.isNotEmpty()) values.putIfAbsent(tag, trimmed)
+    }
 
-        return StopPointEntity(
-            atcoCode = atcoCode,
-            naptanCode = naptanCode,
-            commonName = commonName,
-            street = street,
-            indicator = indicator,
-            latitude = lat,
-            longitude = lon,
-            localityName = locality,
-        )
+    /** Consumes a stop element and returns an entity only when it has valid coordinates. */
+    private fun parseStopPoint(parser: XmlPullParser): StopPointEntity? {
+        val values = readStopFields(parser)
+        val lat = values["Latitude"]?.toDoubleOrNull()
+        val lon = values["Longitude"]?.toDoubleOrNull()
+        if (lat == null || lon == null) return null
+
+        return when {
+            values["AtcoCode"].isNullOrBlank() -> null
+            values["CommonName"].isNullOrBlank() -> null
+            lat !in -90.0..90.0 || lon !in -180.0..180.0 -> null
+            else ->
+                StopPointEntity(
+                    atcoCode = values.getValue("AtcoCode"),
+                    naptanCode = values["NaptanCode"],
+                    commonName = values.getValue("CommonName"),
+                    street = values["Street"],
+                    indicator = values["Indicator"],
+                    latitude = lat,
+                    longitude = lon,
+                    localityName =
+                        values.entries
+                            .firstOrNull { it.key in LOCALITY_TAGS }
+                            ?.value,
+                )
+        }
     }
 
     private fun skipElement(parser: XmlPullParser) {

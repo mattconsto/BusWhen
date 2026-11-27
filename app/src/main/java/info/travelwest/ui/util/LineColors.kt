@@ -1,8 +1,8 @@
 package info.travelwest.ui.util
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.ui.graphics.Color
 import info.travelwest.data.local.AppColorTheme
+import android.graphics.Color as AndroidColor
 
 /**
  * Stable, deterministic colours for bus line names. Any string works (1, 2, U3, A4, …):
@@ -11,7 +11,10 @@ import info.travelwest.data.local.AppColorTheme
  */
 object LineColors {
     /** ARGB int suitable for android.graphics drawable tinting. */
-    fun argb(lineName: String, theme: AppColorTheme = AppColorTheme.TRAVELWEST): Int {
+    fun argb(
+        lineName: String,
+        theme: AppColorTheme = AppColorTheme.TRAVELWEST,
+    ): Int {
         val hash = fnv1a(lineName.trim().ifBlank { "?" })
         // Golden-ratio spacing keeps similar strings far apart on the colour wheel.
         val hue = ((hash and 0x7fff_ffff).toFloat() * 137.508f) % 360f
@@ -19,10 +22,16 @@ object LineColors {
     }
 
     /** Compose colour for the arrival board badge. */
-    fun compose(lineName: String, theme: AppColorTheme = AppColorTheme.TRAVELWEST): Color = Color(argb(lineName, theme))
+    fun compose(
+        lineName: String,
+        theme: AppColorTheme = AppColorTheme.TRAVELWEST,
+    ): Color = Color(argb(lineName, theme))
 
     /** White or black text chosen for legibility against [argb]. */
-    fun textColor(lineName: String, theme: AppColorTheme = AppColorTheme.TRAVELWEST): Color {
+    fun textColor(
+        lineName: String,
+        theme: AppColorTheme = AppColorTheme.TRAVELWEST,
+    ): Color {
         val colour = argb(lineName, theme)
         val r = AndroidColor.red(colour)
         val g = AndroidColor.green(colour)

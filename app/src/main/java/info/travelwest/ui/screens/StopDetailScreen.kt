@@ -3,10 +3,8 @@ package info.travelwest.ui.screens
 import android.app.DatePickerDialog
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Navigation
@@ -25,11 +25,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,11 +38,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,17 +81,19 @@ fun StopDetailScreen(
     LaunchedEffect(stopCode) { viewModel.selectStop(stopCode) }
 
     val stop: StopPointEntity? = state.selectedStop
-    val centre = remember(stop?.atcoCode) {
-        GeoPoint(
-            stop?.latitude ?: AppConstants.DEFAULT_LAT,
-            stop?.longitude ?: AppConstants.DEFAULT_LON,
-        )
-    }
+    val centre =
+        remember(stop?.atcoCode) {
+            GeoPoint(
+                stop?.latitude ?: AppConstants.DEFAULT_LAT,
+                stop?.longitude ?: AppConstants.DEFAULT_LON,
+            )
+        }
     val isFavourite = stopCode in state.favouriteCodes
     val routes = state.routeData?.routes.orEmpty()
-    val alternatives = state.equivalentStops
-        .filter { it.atcoCode != stopCode }
-        .sortedWith(naturalStopOrder)
+    val alternatives =
+        state.equivalentStops
+            .filter { it.atcoCode != stopCode }
+            .sortedWith(naturalStopOrder)
     var showStopPicker by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -130,9 +132,10 @@ fun StopDetailScreen(
                             val lon = stop?.longitude ?: AppConstants.DEFAULT_LON
                             val label = stop?.commonName ?: "Bus stop"
                             val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(label)})")
-                            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                            }
+                            val intent =
+                                Intent(Intent.ACTION_VIEW, uri).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
                             runCatching { context.startActivity(intent) }
                         },
                     ) {
@@ -142,7 +145,12 @@ fun StopDetailScreen(
                         Icon(
                             imageVector = if (isFavourite) Icons.Default.Star else Icons.Default.StarBorder,
                             contentDescription = if (isFavourite) "Remove favourite" else "Add favourite",
-                            tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            tint =
+                                if (isFavourite) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                         )
                     }
                 },
@@ -155,18 +163,22 @@ fun StopDetailScreen(
         var selectedRouteIndex by remember { mutableIntStateOf(0) }
         var autoSelectedRoute by remember { mutableStateOf(false) }
 
-        fun selectRouteForLine(line: String, hint: String? = null) {
+        fun selectRouteForLine(
+            line: String,
+            hint: String? = null,
+        ) {
             val candidates = routes.withIndex().filter { it.value.lineName.equals(line, ignoreCase = true) }
             if (candidates.isEmpty()) return
-            val chosen = if (candidates.size == 1 || hint.isNullOrBlank()) {
-                candidates.first()
-            } else {
-                candidates.firstOrNull { (_, route) ->
-                    route.destination?.contains(hint, ignoreCase = true) == true ||
-                        hint.contains(route.destination.orEmpty(), ignoreCase = true) ||
-                        route.allStopCodes.contains(hint)
-                } ?: candidates.first()
-            }
+            val chosen =
+                if (candidates.size == 1 || hint.isNullOrBlank()) {
+                    candidates.first()
+                } else {
+                    candidates.firstOrNull { (_, route) ->
+                        route.destination?.contains(hint, ignoreCase = true) == true ||
+                            hint.contains(route.destination.orEmpty(), ignoreCase = true) ||
+                            route.allStopCodes.contains(hint)
+                    } ?: candidates.first()
+                }
             selectedRouteIndex = chosen.index
         }
 
@@ -177,10 +189,11 @@ fun StopDetailScreen(
         }
         LaunchedEffect(routes, state.board, autoSelectedRoute) {
             if (autoSelectedRoute || routes.isEmpty()) return@LaunchedEffect
-            val first = state.board?.arrivals
-                ?.minByOrNull { it.scheduledEpochMs ?: Long.MAX_VALUE }
-                ?.takeIf { it.lineName.isNotBlank() }
-                ?: return@LaunchedEffect
+            val first =
+                state.board?.arrivals
+                    ?.minByOrNull { it.scheduledEpochMs ?: Long.MAX_VALUE }
+                    ?.takeIf { it.lineName.isNotBlank() }
+                    ?: return@LaunchedEffect
             if (routes.any { it.lineName.equals(first.lineName, ignoreCase = true) }) {
                 selectRouteForLine(first.lineName, first.headsign)
                 autoSelectedRoute = true
@@ -188,24 +201,28 @@ fun StopDetailScreen(
         }
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .onSizeChanged { availableHeight.floatValue = it.height.toFloat() },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .onSizeChanged { availableHeight.floatValue = it.height.toFloat() },
         ) {
             ArrivalsBoard(
-                board = state.board?.let { raw ->
-                    raw.copy(
-                        arrivals = raw.arrivals
-                            .map { arrival ->
-                                arrival.withNow(state.now).copy(
-                                    operator = arrival.operator
-                                        ?: routes.firstOrNull { it.lineName == arrival.lineName }?.operator,
-                                )
-                            }
-                            .sortedBy { it.scheduledEpochMs ?: Long.MAX_VALUE },
-                    )
-                },
+                board =
+                    state.board?.let { raw ->
+                        raw.copy(
+                            arrivals =
+                                raw.arrivals
+                                    .map { arrival ->
+                                        arrival.withNow(state.now).copy(
+                                            operator =
+                                                arrival.operator
+                                                    ?: routes.firstOrNull { it.lineName == arrival.lineName }?.operator,
+                                        )
+                                    }
+                                    .sortedBy { it.countdownTargetEpochMs ?: Long.MAX_VALUE },
+                        )
+                    },
                 isLoading = state.isLoadingBoard,
                 error = state.error,
                 onArrivalClick = { arrival ->
@@ -213,11 +230,12 @@ fun StopDetailScreen(
                         selectRouteForLine(arrival.lineName, arrival.headsign)
                     }
                 },
-                timetableLabel = when (state.timetableDate) {
-                    LocalDate.now() -> "Today"
-                    LocalDate.now().plusDays(1) -> "Tomorrow"
-                    else -> state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM"))
-                },
+                timetableLabel =
+                    when (state.timetableDate) {
+                        LocalDate.now() -> "Today"
+                        LocalDate.now().plusDays(1) -> "Tomorrow"
+                        else -> state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM"))
+                    },
                 onTimetableLabelClick = {
                     DatePickerDialog(
                         context,
@@ -233,23 +251,25 @@ fun StopDetailScreen(
             )
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragEnd = { viewModel.setStopPanelSplit(currentSplit) },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val total = availableHeight.floatValue
-                            if (total > 0f) {
-                                currentSplit = (currentSplit + dragAmount.y / total).coerceIn(
-                                    AppConstants.MIN_STOP_PANEL_SPLIT,
-                                    AppConstants.MAX_STOP_PANEL_SPLIT,
-                                )
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(20.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragEnd = { viewModel.setStopPanelSplit(currentSplit) },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val total = availableHeight.floatValue
+                                if (total > 0f) {
+                                    currentSplit =
+                                        (currentSplit + dragAmount.y / total).coerceIn(
+                                            AppConstants.MIN_STOP_PANEL_SPLIT,
+                                            AppConstants.MAX_STOP_PANEL_SPLIT,
+                                        )
+                                }
                             }
-                        }
-                    },
+                        },
                 contentAlignment = Alignment.Center,
             ) {
                 HorizontalDivider(thickness = 3.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
@@ -263,9 +283,10 @@ fun StopDetailScreen(
             )
             val selectedRoute = routes.getOrNull(selectedRouteIndex)
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f - currentSplit),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f - currentSplit),
             ) {
                 OsmMapView(
                     modifier = Modifier.fillMaxSize(),
@@ -273,8 +294,9 @@ fun StopDetailScreen(
                     favouriteCodes = state.favouriteCodes,
                     buses = state.buses,
                     routeGeometry = selectedRoute?.geometry.orEmpty(),
-                    routeColor = selectedRoute?.lineName?.takeIf { it.isNotBlank() }
-                        ?.let { LineColors.argb(it, theme) },
+                    routeColor =
+                        selectedRoute?.lineName?.takeIf { it.isNotBlank() }
+                            ?.let { LineColors.argb(it, theme) },
                     selectedStopCode = stopCode,
                     alwaysFullStopIcons = true,
                     clusteringEnabled = false,
@@ -291,9 +313,10 @@ fun StopDetailScreen(
                 if (routes.isNotEmpty()) {
                     androidx.compose.material3.Button(
                         onClick = { showRouteStops = true },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp),
                     ) {
                         Text("Route stops")
                     }
@@ -349,10 +372,11 @@ fun StopDetailScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     routes.forEachIndexed { index, route ->
                         FilterChip(

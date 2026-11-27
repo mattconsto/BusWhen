@@ -9,7 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StopOrderingTest {
-    private fun stop(code: String, name: String, indicator: String? = null) = StopPointEntity(
+    private fun stop(
+        code: String,
+        name: String,
+        indicator: String? = null,
+    ) = StopPointEntity(
         atcoCode = code,
         commonName = name,
         indicator = indicator,
@@ -28,11 +32,12 @@ class StopOrderingTest {
 
     @Test
     fun stopsSortByIndicatorThenName() {
-        val stops = listOf(
-            stop("C", "Bus Station", "Bay 10"),
-            stop("A", "Bus Station", "Bay 2"),
-            stop("B", "Bus Station", "Bay 1"),
-        )
+        val stops =
+            listOf(
+                stop("C", "Bus Station", "Bay 10"),
+                stop("A", "Bus Station", "Bay 2"),
+                stop("B", "Bus Station", "Bay 1"),
+            )
         assertEquals(listOf("B", "A", "C"), stops.sortedWith(naturalStopOrder).map { it.atcoCode })
     }
 

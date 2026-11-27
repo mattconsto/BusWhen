@@ -1,44 +1,45 @@
 package info.travelwest.data.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-
-
 
 @Serializable
 data class StopServicesResponse(val stops: List<StopServiceDto> = emptyList())
 
 @Serializable
 data class StopServiceDto(
-    val atco_code: String? = null,
-    val services_list: String? = null,
-    val line_name_list: String? = null,
-    val common_name: String? = null,
+    @SerialName("atco_code") val atcoCode: String? = null,
+    @SerialName("services_list") val servicesList: String? = null,
+    @SerialName("line_name_list") val lineNameList: String? = null,
+    @SerialName("common_name") val commonName: String? = null,
     val indicator: String? = null,
     val lat: String? = null,
     val lng: String? = null,
 )
 
 @Serializable
-data class BusServicesResponse(val bus_services: List<BusServiceDto> = emptyList())
+data class BusServicesResponse(
+    @SerialName("bus_services") val busServices: List<BusServiceDto> = emptyList(),
+)
 
 @Serializable
 data class BusServiceDto(
-    val line_name: String? = null,
+    @SerialName("line_name") val lineName: String? = null,
     val direction: String? = null,
-    val service_code: String? = null,
-    val google_geom: List<String>? = null,
+    @SerialName("service_code") val serviceCode: String? = null,
+    @SerialName("google_geom") val googleGeom: List<String>? = null,
     val description: String? = null,
-    val dir_route_desc: String? = null,
-    val stops_list_aggr: String? = null,
-    val op_name: String? = null,
+    @SerialName("dir_route_desc") val dirRouteDesc: String? = null,
+    @SerialName("stops_list_aggr") val stopsListAggr: String? = null,
+    @SerialName("op_name") val opName: String? = null,
 )
 
 @Serializable
 data class TimetableEntryDto(
     val service: String? = null,
-    val service_code: String? = null,
-    val schedule_type: String? = null,
-    val days_of_operation: List<String> = emptyList(),
+    @SerialName("service_code") val serviceCode: String? = null,
+    @SerialName("schedule_type") val scheduleType: String? = null,
+    @SerialName("days_of_operation") val daysOfOperation: List<String> = emptyList(),
     val arrivals: List<String?> = emptyList(),
 )
 
@@ -72,11 +73,15 @@ data class RouteInfo(
  * use it instead of a generic "Timetabled Bus" label. This is real route metadata,
  * not invented timetable data; blank headsigns stay blank if no route matches.
  */
-fun ArrivalInfo.withTimetableDestination(routes: List<RouteInfo>, stopCode: String): ArrivalInfo {
+fun ArrivalInfo.withTimetableDestination(
+    routes: List<RouteInfo>,
+    stopCode: String,
+): ArrivalInfo {
     if (!isTimetabled || headsign.isNotBlank()) return this
-    val route = routes.firstOrNull {
-        it.lineName.equals(lineName, ignoreCase = true) && stopCode in it.allStopCodes
-    }
+    val route =
+        routes.firstOrNull {
+            it.lineName.equals(lineName, ignoreCase = true) && stopCode in it.allStopCodes
+        }
     val destination = route?.destination?.takeIf { it.isNotBlank() }
     return if (destination == null) this else copy(headsign = destination)
 }

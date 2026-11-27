@@ -1,14 +1,22 @@
 package info.travelwest.data.model
 
 /** Suffixes that distinguish bays/stands rather than different places. */
-private val BAY_SUFFIX = Regex(
-    """(?i)[\s,;:\-–—]*(?:bay|stand|platform|stop|gate)\s*[#:]?\s*\d+[a-z]?\s*$""",
-)
+private val BAY_SUFFIX =
+    Regex(
+        """(?i)[\s,;:\-–—]*(?:bay|stand|platform|stop|gate)\s*[#:]?\s*\d+[a-z]?\s*$""",
+    )
 
 /** Suffixes that distinguish the direction of an otherwise identical stop. */
-private val DIRECTION_SUFFIX = Regex(
-    """(?i)[\s,;:\-–—]*(?:northbound|southbound|eastbound|westbound|inbound|outbound|n\.?\s?b\.?|s\.?\s?b\.?|e\.?\s?b\.?|w\.?\s?b\.?)\s*$""",
-)
+private val DIRECTION_SUFFIX =
+    Regex(
+        """
+        (?i)[\s,;:\-–—]*
+        (?: northbound | southbound | eastbound | westbound | inbound | outbound
+          | n\.?\s?b\.? | s\.?\s?b\.? | e\.?\s?b\.? | w\.?\s?b\.? )
+        \s*$
+        """.trimIndent(),
+        RegexOption.COMMENTS,
+    )
 
 /**
  * Groups stops that are really the same place split into bays or directions.

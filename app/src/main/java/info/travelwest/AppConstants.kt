@@ -5,8 +5,7 @@ object AppConstants {
     const val NAPTAN_URL_PREFIX = "https://naptan.api.dft.gov.uk/v1/access-nodes?atcoAreaCodes="
     const val NAPTAN_URL_SUFFIX = "&dataFormat=xml"
 
-    fun naptanUrl(areaCodes: List<String>): String =
-        NAPTAN_URL_PREFIX + areaCodes.joinToString(",") + NAPTAN_URL_SUFFIX
+    fun naptanUrl(areaCodes: List<String>): String = NAPTAN_URL_PREFIX + areaCodes.joinToString(",") + NAPTAN_URL_SUFFIX
 
     /** Feeds larger than this are downloaded only after user confirmation. */
     const val MAX_AUTO_NAPTAN_BYTES = 5L * 1024 * 1024
@@ -15,6 +14,7 @@ object AppConstants {
     const val API_BASE_URL = "https://jp-api.travelwest.info/"
     const val ROUTE_API_BASE_URL = "https://travelwestapi.azurewebsites.net/"
     const val JSON_MEDIA_TYPE = "application/json"
+
     // AGP decompresses *.gz assets at build time, so the APK contains plain naptan.xml.
     const val NAPTAN_ASSET = "naptan.xml"
 

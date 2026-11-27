@@ -24,23 +24,30 @@ import info.travelwest.data.model.TimetabledArrivalEntity
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun stopDao(): StopDao
+
     abstract fun favouriteDao(): FavouriteDao
+
     abstract fun arrivalDao(): ArrivalDao
+
     abstract fun timetabledArrivalDao(): TimetabledArrivalDao
 
     companion object {
         @Volatile
-        private var INSTANCE: AppDatabase? = null
+        private var instance: AppDatabase? = null
 
         /** Add new Migration objects here whenever the schema version increases. */
         private val MIGRATIONS = emptyArray<Migration>()
 
-        fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
-            INSTANCE ?: Room.databaseBuilder(
-                context.applicationContext,
-                AppDatabase::class.java,
-                "travelwest.db",
-            ).addMigrations(*MIGRATIONS).build().also { INSTANCE = it }
-        }
+        @Suppress("SpreadOperator") // Room's builder accepts migrations only as a vararg.
+        fun get(context: Context): AppDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "travelwest.db",
+                ).addMigrations(*MIGRATIONS)
+                    .build()
+                    .also { instance = it }
+            }
     }
 }

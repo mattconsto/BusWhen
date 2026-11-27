@@ -18,11 +18,16 @@ class DomainModelsTest {
 
     @Test
     fun onTimeBusIsNotLate() {
-        val entity = ArrivalEntity(
-            stopCode = "S", lineName = "39", headsign = "Bristol",
-            scheduledEpochMs = scheduled, expectedEpochMs = scheduled + 5_000L,
-            vehicleId = "V", fetchedAt = now,
-        )
+        val entity =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "39",
+                headsign = "Bristol",
+                scheduledEpochMs = scheduled,
+                expectedEpochMs = scheduled + 5_000L,
+                vehicleId = "V",
+                fetchedAt = now,
+            )
         val info = entity.toInfo(now)
         assertFalse(info.isLate)
         assertTrue(info.isDue)
@@ -31,22 +36,32 @@ class DomainModelsTest {
 
     @Test
     fun busMoreThanOneMinuteLateIsFlagged() {
-        val entity = ArrivalEntity(
-            stopCode = "S", lineName = "U3", headsign = "Bath",
-            scheduledEpochMs = scheduled, expectedEpochMs = scheduled + 125_000L,
-            vehicleId = "V", fetchedAt = now,
-        )
+        val entity =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "U3",
+                headsign = "Bath",
+                scheduledEpochMs = scheduled,
+                expectedEpochMs = scheduled + 125_000L,
+                vehicleId = "V",
+                fetchedAt = now,
+            )
         val info = entity.toInfo(now)
         assertTrue(info.isLate)
     }
 
     @Test
     fun expectedTimeFallsBackToScheduleForCountdown() {
-        val entity = ArrivalEntity(
-            stopCode = "S", lineName = "A4", headsign = "Airport",
-            scheduledEpochMs = scheduled, expectedEpochMs = null,
-            vehicleId = null, fetchedAt = now,
-        )
+        val entity =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "A4",
+                headsign = "Airport",
+                scheduledEpochMs = scheduled,
+                expectedEpochMs = null,
+                vehicleId = null,
+                fetchedAt = now,
+            )
         val info = entity.toInfo(now)
         assertFalse(info.isLate)
         assertTrue(info.isDue)
@@ -55,11 +70,16 @@ class DomainModelsTest {
 
     @Test
     fun noTimestampsProducesSafeCountdown() {
-        val entity = ArrivalEntity(
-            stopCode = "S", lineName = "U1", headsign = "City Centre",
-            scheduledEpochMs = null, expectedEpochMs = null,
-            vehicleId = "V", fetchedAt = now,
-        )
+        val entity =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "U1",
+                headsign = "City Centre",
+                scheduledEpochMs = null,
+                expectedEpochMs = null,
+                vehicleId = "V",
+                fetchedAt = now,
+            )
         val info = entity.toInfo(now)
         assertEquals(false, info.hasTime)
         assertEquals("—", info.countdownText)
@@ -69,28 +89,43 @@ class DomainModelsTest {
     @Test
     fun countdownShowsMinutesUntilFortyFiveThenAbsoluteTime() {
         val formatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-        val withinLimit = ArrivalEntity(
-            stopCode = "S", lineName = "1", headsign = "Test",
-            scheduledEpochMs = now + 45 * 60_000L, expectedEpochMs = null,
-            vehicleId = "V", fetchedAt = now,
-        ).toInfo(now)
+        val withinLimit =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "1",
+                headsign = "Test",
+                scheduledEpochMs = now + 45 * 60_000L,
+                expectedEpochMs = null,
+                vehicleId = "V",
+                fetchedAt = now,
+            ).toInfo(now)
         assertEquals("45 min", withinLimit.countdownText)
 
-        val beyondLimit = ArrivalEntity(
-            stopCode = "S", lineName = "1", headsign = "Test",
-            scheduledEpochMs = now + 46 * 60_000L, expectedEpochMs = null,
-            vehicleId = "V", fetchedAt = now,
-        ).toInfo(now)
+        val beyondLimit =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "1",
+                headsign = "Test",
+                scheduledEpochMs = now + 46 * 60_000L,
+                expectedEpochMs = null,
+                vehicleId = "V",
+                fetchedAt = now,
+            ).toInfo(now)
         assertEquals(formatter.format(Instant.ofEpochMilli(now + 46 * 60_000L)), beyondLimit.countdownText)
     }
 
     @Test
     fun nearArrivalIsDue() {
-        val entity = ArrivalEntity(
-            stopCode = "S", lineName = "39", headsign = "Bristol",
-            scheduledEpochMs = now + 20_000L, expectedEpochMs = now + 20_000L,
-            vehicleId = "V", fetchedAt = now,
-        )
+        val entity =
+            ArrivalEntity(
+                stopCode = "S",
+                lineName = "39",
+                headsign = "Bristol",
+                scheduledEpochMs = now + 20_000L,
+                expectedEpochMs = now + 20_000L,
+                vehicleId = "V",
+                fetchedAt = now,
+            )
         val info = entity.toInfo(now)
         assertTrue(info.isDue)
         assertEquals(0, info.countdownMinutes)
@@ -98,7 +133,10 @@ class DomainModelsTest {
 
     @Test
     fun latestLiveEpochIgnoresTimetableRows() {
-        fun arrival(epoch: Long, timetabled: Boolean) = ArrivalInfo(
+        fun arrival(
+            epoch: Long,
+            timetabled: Boolean,
+        ) = ArrivalInfo(
             lineName = "1",
             headsign = "",
             scheduledEpochMs = epoch,
@@ -117,17 +155,18 @@ class DomainModelsTest {
 
     @Test
     fun timetabledArrivalWithoutHeadsignIsLabelled() {
-        val info = ArrivalInfo(
-            lineName = "R2",
-            headsign = "",
-            scheduledEpochMs = now + 60_000L,
-            expectedEpochMs = null,
-            vehicleId = null,
-            isLate = false,
-            isDue = false,
-            countdownMinutes = 1,
-            isTimetabled = true,
-        )
+        val info =
+            ArrivalInfo(
+                lineName = "R2",
+                headsign = "",
+                scheduledEpochMs = now + 60_000L,
+                expectedEpochMs = null,
+                vehicleId = null,
+                isLate = false,
+                isDue = false,
+                countdownMinutes = 1,
+                isTimetabled = true,
+            )
         assertTrue(info.widgetLabel.contains("Timetabled"))
         assertTrue(info.displayHeadsign.contains("Timetabled"))
     }

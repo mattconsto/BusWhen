@@ -4,4 +4,7 @@
     <string name="widget_name">TravelWest arrivals</string>
     <string name="widget_description">Live bus arrivals at your favourite stops. Swipe between stops using the arrows.</string>
     <string name="widget_no_arrivals">No arrivals reported</string>
+    <string name="widget_arrow_left">‹</string>
+    <string name="widget_arrow_right">›</string>
+    <string name="widget_refresh">↻</string>
 </resources>

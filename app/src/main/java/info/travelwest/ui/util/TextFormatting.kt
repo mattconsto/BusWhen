@@ -1,33 +1,35 @@
 package info.travelwest.ui.util
 
 /** Common place-name suffixes shortened for the small widget display. */
-private val abbreviations = mapOf(
-    "street" to "St.",
-    "road" to "Rd.",
-    "avenue" to "Ave.",
-    "drive" to "Dr.",
-    "lane" to "Ln.",
-    "close" to "Cl.",
-    "court" to "Ct.",
-    "crescent" to "Cres.",
-    "place" to "Pl.",
-    "square" to "Sq.",
-    "terrace" to "Ter.",
-    "gardens" to "Gdns.",
-    "grove" to "Grv.",
-    "park" to "Pk.",
-    "parade" to "Pde.",
-    "boulevard" to "Blvd.",
-    "circus" to "Cir.",
-    "bypass" to "Byp.",
-    "bypas" to "Byp.",
-    "station" to "Stn.",
-)
+private val abbreviations =
+    mapOf(
+        "street" to "St",
+        "road" to "Rd",
+        "avenue" to "Ave",
+        "drive" to "Dr",
+        "lane" to "Ln",
+        "close" to "Cl",
+        "court" to "Ct",
+        "crescent" to "Cres",
+        "place" to "Pl",
+        "square" to "Sq",
+        "terrace" to "Ter",
+        "gardens" to "Gdns",
+        "grove" to "Grv",
+        "park" to "Pk",
+        "parade" to "Pde",
+        "boulevard" to "Blvd",
+        "circus" to "Cir",
+        "bypass" to "Byp",
+        "bypas" to "Byp",
+        "station" to "Stn",
+    )
 
-private val abbreviationRegex = Regex(
-    "\\b(${abbreviations.keys.joinToString("|")})\\b",
-    RegexOption.IGNORE_CASE,
-)
+private val abbreviationRegex =
+    Regex(
+        "\\b(${abbreviations.keys.joinToString("|")})\\b",
+        RegexOption.IGNORE_CASE,
+    )
 
 /** Shortens common place-name suffixes, e.g. "Nile Street" to "Nile St.". */
 fun abbreviatePlaceName(text: String): String =
@@ -46,7 +48,9 @@ fun fitWidgetText(
     availableWidthPx: Float,
     measure: (String) -> Float,
 ): String {
-    if (text.isEmpty() || availableWidthPx <= 0f) return text
-    if (measure(text) <= availableWidthPx) return text
-    return abbreviatePlaceName(text)
+    return if (text.isEmpty() || availableWidthPx <= 0f || measure(text) <= availableWidthPx) {
+        text
+    } else {
+        abbreviatePlaceName(text)
+    }
 }

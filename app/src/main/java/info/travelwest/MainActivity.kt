@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -36,6 +35,7 @@ import info.travelwest.ui.screens.NaptanAreasScreen
 import info.travelwest.ui.screens.SettingsScreen
 import info.travelwest.ui.screens.StopDetailScreen
 import info.travelwest.ui.theme.TravelWestTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     /** Pair of stop code and a request id so repeated taps on the same stop still navigate. */
@@ -144,11 +144,12 @@ private fun MainScaffold(
         when (selectedTab) {
             0 -> MapScreen(viewModel, onOpenStop, Modifier.padding(padding))
             1 -> FavouritesScreen(viewModel, onOpenStop, Modifier.padding(padding))
-            2 -> SettingsScreen(
-                viewModel = viewModel,
-                onOpenNaptanAreas = onOpenNaptanAreas,
-                modifier = Modifier.padding(padding),
-            )
+            2 ->
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onOpenNaptanAreas = onOpenNaptanAreas,
+                    modifier = Modifier.padding(padding),
+                )
         }
     }
 }

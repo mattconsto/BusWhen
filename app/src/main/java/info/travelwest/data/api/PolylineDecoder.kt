@@ -22,7 +22,10 @@ fun decodePolyline(encoded: String): List<MapPoint> {
 }
 
 /** Returns the decoded delta and the index just after it. */
-private fun decodeNext(encoded: String, start: Int): Pair<Int, Int> {
+private fun decodeNext(
+    encoded: String,
+    start: Int,
+): Pair<Int, Int> {
     var index = start
     var result = 0
     var shift = 0
