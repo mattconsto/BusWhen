@@ -9,17 +9,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.osmdroid.config.Configuration as OsmdroidConfiguration
 import java.io.File
+import org.osmdroid.config.Configuration as OsmdroidConfiguration
 
 class TravelWestApp : Application(), Configuration.Provider {
-
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setMinimumLoggingLevel(android.util.Log.INFO)
-            .build()
+        get() =
+            Configuration.Builder()
+                .setMinimumLoggingLevel(android.util.Log.INFO)
+                .build()
 
     override fun onCreate() {
         super.onCreate()

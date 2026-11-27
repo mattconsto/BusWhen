@@ -37,15 +37,19 @@ data class ArrivalInfo(
 
     /** Widget text uses absolute times only, e.g. "39  Keynsham & Bristol  17:42". */
     val widgetLabel: String
-        get() = buildString {
-            append(lineName.ifBlank { "?" }).append("  ")
-            val label = headsign.ifBlank { if (isTimetabled) "Timetabled" else "" }
-            if (label.isNotBlank()) append(abbreviatePlaceName(label)).append("  ")
-            append(
-                if (isCancelled) "Cancelled"
-                else countdownTargetEpochMs?.let { widgetTimeFormat.format(Instant.ofEpochMilli(it)) } ?: "—",
-            )
-        }
+        get() =
+            buildString {
+                append(lineName.ifBlank { "?" }).append("  ")
+                val label = headsign.ifBlank { if (isTimetabled) "Timetabled" else "" }
+                if (label.isNotBlank()) append(abbreviatePlaceName(label)).append("  ")
+                append(
+                    if (isCancelled) {
+                        "Cancelled"
+                    } else {
+                        countdownTargetEpochMs?.let { widgetTimeFormat.format(Instant.ofEpochMilli(it)) } ?: "—"
+                    },
+                )
+            }
 
     /** Timestamp the countdown is based on (live prediction when available). */
     val countdownTargetEpochMs: Long? get() = expectedEpochMs ?: scheduledEpochMs
@@ -70,9 +74,17 @@ data class ArrivalInfo(
 fun ArrivalEntity.toInfo(now: Long): ArrivalInfo {
     val target = expectedEpochMs ?: scheduledEpochMs
     val due = target != null && target - now < AppConstants.DUE_THRESHOLD_MS
-    val minutes = if (target == null || due) 0 else (((target - now) + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(0)
-    val late = expectedEpochMs != null && scheduledEpochMs != null &&
-        (expectedEpochMs - scheduledEpochMs) > AppConstants.LATE_THRESHOLD_MS
+    val minutes =
+        if (target == null || due) {
+            0
+        } else {
+            (((target - now) + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(
+                0,
+            )
+        }
+    val late =
+        expectedEpochMs != null && scheduledEpochMs != null &&
+            (expectedEpochMs - scheduledEpochMs) > AppConstants.LATE_THRESHOLD_MS
     return ArrivalInfo(
         lineName = lineName,
         headsign = headsign,
@@ -91,7 +103,14 @@ fun ArrivalEntity.toInfo(now: Long): ArrivalInfo {
 fun ArrivalInfo.withNow(now: Long): ArrivalInfo {
     val diff = countdownTargetEpochMs?.let { it - now }
     val due = diff != null && diff < AppConstants.DUE_THRESHOLD_MS
-    val minutes = if (diff == null || due) 0 else ((diff + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(0)
+    val minutes =
+        if (diff == null || due) {
+            0
+        } else {
+            ((diff + AppConstants.MINUTE_MS - 1) / AppConstants.DUE_THRESHOLD_MS).toInt().coerceAtLeast(
+                0,
+            )
+        }
     return copy(isDue = due, countdownMinutes = minutes)
 }
 

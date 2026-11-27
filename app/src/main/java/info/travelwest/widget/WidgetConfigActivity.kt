@@ -9,7 +9,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +18,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -46,7 +47,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,12 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
-import info.travelwest.R
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.repository.AppGraph
@@ -69,6 +67,7 @@ import info.travelwest.ui.util.abbreviatePlaceName
 import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.ui.util.stopDisplayName
 import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableColumn
 import kotlin.math.roundToInt
 
 class WidgetConfigActivity : ComponentActivity() {
@@ -76,10 +75,11 @@ class WidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val appWidgetId = intent?.extras?.getInt(
-            AppWidgetManager.EXTRA_APPWIDGET_ID,
-            AppWidgetManager.INVALID_APPWIDGET_ID,
-        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val appWidgetId =
+            intent?.extras?.getInt(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID,
+            ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             finish()
             return
@@ -132,10 +132,6 @@ private fun ConfigScreen(
     var searchResults by remember { mutableStateOf<List<StopPointEntity>>(emptyList()) }
     var previewBoard by remember { mutableStateOf<StopArrivals?>(null) }
     var isLoading by remember { mutableStateOf(true) }
-    var draggingIndex by remember { mutableIntStateOf(-1) }
-    var dragAccum by remember { mutableFloatStateOf(0f) }
-    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
-
     LaunchedEffect(Unit) {
         val repository = AppGraph.repository(context)
         repository.initialize()
@@ -144,9 +140,19 @@ private fun ConfigScreen(
         val preferences = AppGraph.widgetPreferences(context)
         val saved = preferences.getStopIds(appWidgetId)
         selected = if (saved.isNotEmpty()) saved else favourites.map { it.atcoCode }
-        colorMode = preferences.getColorMode(appWidgetId).let {
-            if (it in setOf("light", "dark", "system")) it else "system"
+        // Saved stops need not be favourites, so resolve any not in the favourites map.
+        val missing = selected.filterNot { knownStops.containsKey(it) }
+        if (missing.isNotEmpty()) {
+            val extra =
+                missing.mapNotNull { code ->
+                    runCatching { repository.stop(code) }.getOrNull()
+                }
+            knownStops = knownStops + extra.associateBy { it.atcoCode }
         }
+        colorMode =
+            preferences.getColorMode(appWidgetId).let {
+                if (it in setOf("light", "dark", "system")) it else "system"
+            }
         opacity = preferences.getOpacity(appWidgetId).coerceIn(0, 100)
         loop = preferences.getLoopForWidget(appWidgetId)
         isLoading = false
@@ -154,27 +160,21 @@ private fun ConfigScreen(
 
     LaunchedEffect(selected.firstOrNull()) {
         val code = selected.firstOrNull()
-        previewBoard = code?.let { stopCode ->
-            runCatching { AppGraph.repository(context).cachedBoard(stopCode, todayOnly = true) }.getOrNull()
-        }
+        previewBoard =
+            code?.let { stopCode ->
+                runCatching { AppGraph.repository(context).cachedBoard(stopCode, todayOnly = true) }.getOrNull()
+            }
     }
 
     LaunchedEffect(query) {
         if (query.isBlank()) {
             searchResults = emptyList()
         } else {
-            searchResults = runCatching { AppGraph.repository(context).searchStops(query) }
-                .getOrDefault(emptyList())
+            searchResults =
+                runCatching { AppGraph.repository(context).searchStops(query) }
+                    .getOrDefault(emptyList())
             knownStops = knownStops + searchResults.associateBy { it.atcoCode }
         }
-    }
-
-    fun moveItem(from: Int, to: Int) {
-        if (to !in selected.indices || from == to) return
-        val copy = selected.toMutableList()
-        copy.add(to, copy.removeAt(from))
-        selected = copy
-        dragAccum = 0f
     }
 
     Scaffold(
@@ -243,49 +243,45 @@ private fun ConfigScreen(
                 }
             }
             item {
-                SettingsCard("Selected stops (drag to reorder)") {
+                SettingsCard("Selected stops") {
                     if (selected.isEmpty()) {
                         Text("No stops selected.", style = MaterialTheme.typography.bodyMedium)
                     } else {
-                        selected.forEachIndexed { index, code ->
+                        ReorderableColumn(
+                            selected,
+                            { from: Int, to: Int ->
+                                selected = selected.toMutableList().apply { add(to, removeAt(from)) }
+                            },
+                        ) { _, code, isDragging ->
                             val stop = knownStops[code]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (draggingIndex == index) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent,
-                                    )
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DragIndicator,
-                                    contentDescription = "Drag to reorder",
-                                    modifier = Modifier.pointerInput(index) {
-                                        detectDragGestures(
-                                            onDragStart = { draggingIndex = index; dragAccum = 0f },
-                                            onDragEnd = { draggingIndex = -1; dragAccum = 0f },
-                                            onDragCancel = { draggingIndex = -1; dragAccum = 0f },
-                                        ) { _, amount ->
-                                            dragAccum += amount.y
-                                            when {
-                                                dragAccum >= rowHeightPx && index < selected.lastIndex -> moveItem(index, index + 1)
-                                                dragAccum <= -rowHeightPx && index > 0 -> moveItem(index, index - 1)
-                                            }
+                            ReorderableItem(Modifier) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    elevation =
+                                        androidx.compose.material3.CardDefaults.cardElevation(
+                                            defaultElevation = if (isDragging) 8.dp else 0.dp,
+                                        ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DragIndicator,
+                                            contentDescription = "Drag to reorder",
+                                            modifier = Modifier.draggableHandle(),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = stop?.let { stopDisplayName(it) } ?: code,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        IconButton(onClick = { selected = selected.filterNot { it == code } }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Remove stop")
                                         }
-                                    },
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stop?.let { stopDisplayName(it) } ?: code,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                IconButton(onClick = { selected = selected.filterNot { it == code } }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Remove stop")
+                                    }
                                 }
                             }
                         }
@@ -298,35 +294,46 @@ private fun ConfigScreen(
                         value = query,
                         onValueChange = { query = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search any stop name or code") },
+                        placeholder = { Text("Search stop name or code") },
                         singleLine = true,
                     )
                     Spacer(Modifier.height(8.dp))
-                    val candidates = (if (query.isBlank()) favourites else searchResults)
-                        .filterNot { it.atcoCode in selected }
-                        .let { if (query.isBlank()) it else it.sortedWith(naturalStopOrder) }
+                    val candidates =
+                        (if (query.isBlank()) favourites else searchResults)
+                            .filterNot { it.atcoCode in selected }
+                            .let { if (query.isBlank()) it else it.sortedWith(naturalStopOrder) }
                     if (candidates.isEmpty() && query.isNotBlank()) {
                         Text("No stops found.", style = MaterialTheme.typography.bodySmall)
                     } else if (candidates.isNotEmpty()) {
-                        candidates.take(8).forEach { stop ->
-                            Row(
-                                modifier = Modifier
+                        Column(
+                            modifier =
+                                Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        selected = selected + stop.atcoCode
-                                        query = ""
-                                    }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stopDisplayName(stop),
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Icon(Icons.Default.Add, contentDescription = "Add stop")
+                                    .heightIn(max = 240.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            candidates.forEach { stop ->
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                selected = selected + stop.atcoCode
+                                                query = ""
+                                            }
+                                            .padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stopDisplayName(stop),
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Icon(Icons.Default.Add, contentDescription = "Add stop")
+                                }
                             }
                         }
                     }
@@ -335,9 +342,10 @@ private fun ConfigScreen(
             item {
                 SettingsCard("Looping") {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { loop = !loop },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { loop = !loop },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(checked = loop, onCheckedChange = null)
@@ -360,24 +368,27 @@ private fun PreviewCard(
     canGoNext: Boolean,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val dark = when (colorMode) {
-        "dark" -> true
-        "light" -> false
-        else -> androidx.compose.foundation.isSystemInDarkTheme()
-    }
-    val alpha = when (opacity) {
-        0 -> 0
-        100 -> 254
-        else -> ((opacity.coerceIn(0, 100) / 100f) * 254).toInt().coerceIn(1, 254)
-    }
+    val dark =
+        when (colorMode) {
+            "dark" -> true
+            "light" -> false
+            else -> androidx.compose.foundation.isSystemInDarkTheme()
+        }
+    val alpha =
+        when (opacity) {
+            0 -> 0
+            100 -> 254
+            else -> ((opacity.coerceIn(0, 100) / 100f) * 254).toInt().coerceIn(1, 254)
+        }
     val rgb = if (dark) 0x0B1F52 else 0xF0F5FC
     val bg = Color((alpha shl 24) or (rgb and 0x00FFFFFF))
     val fg = if (dark) Color.White else Color(0xFF0B1F52)
     val sub = if (dark) Color(0xFFC2D8FC) else Color(0xFF3B5B88)
-    val timeFormat = remember {
-        java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-            .withZone(java.time.ZoneId.systemDefault())
-    }
+    val timeFormat =
+        remember {
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .withZone(java.time.ZoneId.systemDefault())
+        }
 
     Column {
         Text(
@@ -387,27 +398,29 @@ private fun PreviewCard(
             modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
         )
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(178.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    androidx.compose.ui.graphics.Brush.linearGradient(
-                        listOf(
-                            Color(0xFF06102B),
-                            Color(0xFF0B1F52),
-                            Color(0xFF1565C0),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(178.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(
+                                Color(0xFF06102B),
+                                Color(0xFF0B1F52),
+                                Color(0xFF1565C0),
+                            ),
                         ),
                     ),
-                ),
         ) {
             Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth(0.8f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(bg)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth(0.8f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(bg)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -445,15 +458,20 @@ private fun PreviewCard(
                 } else {
                     arrivals.forEach { arrival ->
                         val color = if (arrival.isLate) Color(0xFFFF5252) else sub
-                        val weight = if (arrival.isLate) {
-                            androidx.compose.ui.text.font.FontWeight.Bold
-                        } else {
-                            androidx.compose.ui.text.font.FontWeight.Normal
-                        }
-                        val time = if (arrival.isCancelled) "Cancelled"
-                        else arrival.countdownTargetEpochMs?.let {
-                            timeFormat.format(java.time.Instant.ofEpochMilli(it))
-                        } ?: "—"
+                        val weight =
+                            if (arrival.isLate) {
+                                androidx.compose.ui.text.font.FontWeight.Bold
+                            } else {
+                                androidx.compose.ui.text.font.FontWeight.Normal
+                            }
+                        val time =
+                            if (arrival.isCancelled) {
+                                "Cancelled"
+                            } else {
+                                arrival.countdownTargetEpochMs?.let {
+                                    timeFormat.format(java.time.Instant.ofEpochMilli(it))
+                                } ?: "—"
+                            }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = arrival.lineName.ifBlank { "?" },
@@ -464,11 +482,12 @@ private fun PreviewCard(
                                 modifier = Modifier.width(24.dp),
                             )
                             Text(
-                                text = abbreviatePlaceName(
-                                    arrival.headsign.ifBlank {
-                                        if (arrival.isTimetabled) "Timetabled" else ""
-                                    },
-                                ),
+                                text =
+                                    abbreviatePlaceName(
+                                        arrival.headsign.ifBlank {
+                                            if (arrival.isTimetabled) "Timetabled" else ""
+                                        },
+                                    ),
                                 color = color,
                                 fontWeight = weight,
                                 fontSize = 10.sp,
@@ -491,8 +510,9 @@ private fun PreviewCard(
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = board?.fetchedAt?.let { "Updated ${timeFormat.format(java.time.Instant.ofEpochMilli(it))}" }
-                            ?: "No data yet",
+                        text =
+                            board?.fetchedAt?.let { "Updated ${timeFormat.format(java.time.Instant.ofEpochMilli(it))}" }
+                                ?: "No data yet",
                         color = sub,
                         fontSize = 9.sp,
                         modifier = Modifier.weight(1f),
@@ -505,13 +525,17 @@ private fun PreviewCard(
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        ),
+        colors =
+            androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            ),
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(text = title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
@@ -531,11 +555,12 @@ private fun SegmentedSelector(
         options.forEach { (value, label) ->
             val isSelected = selected == value
             Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSelect(value) },
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(value) },
                 shape = RoundedCornerShape(12.dp),
                 color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                 border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -544,7 +569,12 @@ private fun SegmentedSelector(
                     Text(
                         text = label,
                         fontSize = 13.sp,
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                     )
                 }
             }

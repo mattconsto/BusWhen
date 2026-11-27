@@ -15,11 +15,13 @@ fun parseIsoTime(value: String?): Long? {
 }
 
 /** Returns the first parseable timestamp among the candidates, ignoring null/blank strings. */
-fun parseFirstIsoTime(vararg candidates: String?): Long? =
-    candidates.firstNotNullOfOrNull { parseIsoTime(it) }
+fun parseFirstIsoTime(vararg candidates: String?): Long? = candidates.firstNotNullOfOrNull { parseIsoTime(it) }
 
 /** Human-friendly "x min ago" text for the widget and UI. */
-fun formatRelativeTime(epochMs: Long?, now: Long = System.currentTimeMillis()): String {
+fun formatRelativeTime(
+    epochMs: Long?,
+    now: Long = System.currentTimeMillis(),
+): String {
     if (epochMs == null) return "—"
     val seconds = ((now - epochMs) / AppConstants.SECOND_MS).coerceAtLeast(0)
     val minute = AppConstants.MINUTE_MS / AppConstants.SECOND_MS

@@ -9,7 +9,9 @@ import retrofit2.http.Query
 interface TravelWestService {
     /** Keyed by stop AtcoCode. */
     @GET("api/idox/rti/stops/{stopCode}")
-    suspend fun getRti(@Path("stopCode") stopCode: String): Map<String, RtiResponse>
+    suspend fun getRti(
+        @Path("stopCode") stopCode: String,
+    ): Map<String, RtiResponse>
 
     /**
      * Keyed by line name, e.g. "1". Pass the vehicle IDs predicted to call at the

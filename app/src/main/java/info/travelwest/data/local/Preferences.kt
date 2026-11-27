@@ -1,7 +1,6 @@
 package info.travelwest.data.local
 
 import android.content.Context
-import info.travelwest.AppConstants
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -11,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import info.travelwest.AppConstants
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -57,7 +57,8 @@ enum class AppColorTheme(
         0xFF3D1A4D, 0xFFE1BEE7,
         0xFFFAF5FF, 0xFF1C1224,
         0.68f, 0.84f,
-    );
+    ),
+    ;
 
     companion object {
         fun fromKey(key: String?): AppColorTheme = entries.firstOrNull { it.key == key } ?: TRAVELWEST
@@ -70,7 +71,8 @@ enum class NaptanInterval(val key: String, val label: String, val days: Long) {
     WEEKLY("weekly", "Weekly", 7),
     MONTHLY("monthly", "Monthly", 30),
     YEARLY("yearly", "Yearly", 365),
-    NEVER("never", "Never", 0);
+    NEVER("never", "Never", 0),
+    ;
 
     companion object {
         fun fromKey(key: String?): NaptanInterval = entries.firstOrNull { it.key == key } ?: MONTHLY
@@ -81,9 +83,10 @@ private val Context.appDataStore: DataStore<Preferences> by preferencesDataStore
 
 /** App-level settings: NaPTAN sync state. */
 class AppPreferences(private val context: Context) {
-    val naptanAreas: Flow<String> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_NAPTAN_AREAS] ?: info.travelwest.AppConstants.DEFAULT_NAPTAN_AREAS
-    }
+    val naptanAreas: Flow<String> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_NAPTAN_AREAS] ?: info.travelwest.AppConstants.DEFAULT_NAPTAN_AREAS
+        }
 
     suspend fun getNaptanAreasOnce(): String = naptanAreas.first()
 
@@ -91,9 +94,10 @@ class AppPreferences(private val context: Context) {
         context.appDataStore.edit { it[KEY_NAPTAN_AREAS] = areas }
     }
 
-    val pendingLargeDownloadBytes: Flow<Long?> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_PENDING_LARGE_DOWNLOAD]
-    }
+    val pendingLargeDownloadBytes: Flow<Long?> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_PENDING_LARGE_DOWNLOAD]
+        }
 
     suspend fun setPendingLargeDownload(bytes: Long) {
         context.appDataStore.edit { it[KEY_PENDING_LARGE_DOWNLOAD] = bytes }
@@ -108,10 +112,13 @@ class AppPreferences(private val context: Context) {
     val lastNaptanSyncEpoch: Flow<Long?> = context.appDataStore.data.map { it[KEY_LAST_SYNC] }
 
     suspend fun getNaptanHashOnce(): String? = naptanHash.first()
+
     suspend fun isNaptanImported(): Boolean = naptanImported.first()
-    val lastWidgetDataRefreshEpoch: Flow<Long?> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_LAST_WIDGET_REFRESH]
-    }
+
+    val lastWidgetDataRefreshEpoch: Flow<Long?> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_LAST_WIDGET_REFRESH]
+        }
 
     suspend fun getLastWidgetDataRefreshOnce(): Long? = lastWidgetDataRefreshEpoch.first()
 
@@ -119,13 +126,15 @@ class AppPreferences(private val context: Context) {
         context.appDataStore.edit { it[KEY_LAST_WIDGET_REFRESH] = epochMs }
     }
 
-    private val widgetActionToken: Flow<String> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_WIDGET_ACTION_TOKEN].orEmpty()
-    }
+    private val widgetActionToken: Flow<String> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_WIDGET_ACTION_TOKEN].orEmpty()
+        }
 
-    val showCancelledBuses: Flow<Boolean> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_SHOW_CANCELLED] ?: true
-    }
+    val showCancelledBuses: Flow<Boolean> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_SHOW_CANCELLED] ?: true
+        }
 
     suspend fun getShowCancelledBusesOnce(): Boolean = showCancelledBuses.first()
 
@@ -133,9 +142,10 @@ class AppPreferences(private val context: Context) {
         context.appDataStore.edit { it[KEY_SHOW_CANCELLED] = show }
     }
 
-    val showTerminatingBuses: Flow<Boolean> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_SHOW_TERMINATING] ?: false
-    }
+    val showTerminatingBuses: Flow<Boolean> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_SHOW_TERMINATING] ?: false
+        }
 
     suspend fun getShowTerminatingBusesOnce(): Boolean = showTerminatingBuses.first()
 
@@ -144,35 +154,47 @@ class AppPreferences(private val context: Context) {
     }
 
     /** Fraction of the stop screen given to the arrivals board (0.2..0.8), shared by all stops. */
-    val stopPanelSplit: Flow<Float> = context.appDataStore.data.map { prefs ->
-        (prefs[KEY_STOP_PANEL_SPLIT] ?: DEFAULT_STOP_PANEL_SPLIT).coerceIn(AppConstants.MIN_STOP_PANEL_SPLIT, AppConstants.MAX_STOP_PANEL_SPLIT)
-    }
+    val stopPanelSplit: Flow<Float> =
+        context.appDataStore.data.map { prefs ->
+            (prefs[KEY_STOP_PANEL_SPLIT] ?: DEFAULT_STOP_PANEL_SPLIT).coerceIn(
+                AppConstants.MIN_STOP_PANEL_SPLIT,
+                AppConstants.MAX_STOP_PANEL_SPLIT,
+            )
+        }
 
     /** Secret included in our own widget broadcasts so other apps cannot spoof them. */
-    suspend fun getOrCreateWidgetActionToken(): String = tokenMutex.withLock {
-        val existing = widgetActionToken.first()
-        if (existing.isNotBlank()) existing else {
-            val token = java.util.UUID.randomUUID().toString()
-            context.appDataStore.edit { it[KEY_WIDGET_ACTION_TOKEN] = token }
-            token
+    suspend fun getOrCreateWidgetActionToken(): String =
+        tokenMutex.withLock {
+            val existing = widgetActionToken.first()
+            if (existing.isNotBlank()) {
+                existing
+            } else {
+                val token = java.util.UUID.randomUUID().toString()
+                context.appDataStore.edit { it[KEY_WIDGET_ACTION_TOKEN] = token }
+                token
+            }
+        }
+
+    suspend fun setStopPanelSplit(value: Float) {
+        context.appDataStore.edit {
+            it[KEY_STOP_PANEL_SPLIT] =
+                value.coerceIn(AppConstants.MIN_STOP_PANEL_SPLIT, AppConstants.MAX_STOP_PANEL_SPLIT)
         }
     }
 
-    suspend fun setStopPanelSplit(value: Float) {
-        context.appDataStore.edit { it[KEY_STOP_PANEL_SPLIT] = value.coerceIn(AppConstants.MIN_STOP_PANEL_SPLIT, AppConstants.MAX_STOP_PANEL_SPLIT) }
-    }
-
-    val appColorTheme: Flow<AppColorTheme> = context.appDataStore.data.map { prefs ->
-        AppColorTheme.fromKey(prefs[KEY_APP_THEME])
-    }
+    val appColorTheme: Flow<AppColorTheme> =
+        context.appDataStore.data.map { prefs ->
+            AppColorTheme.fromKey(prefs[KEY_APP_THEME])
+        }
 
     suspend fun setAppColorTheme(theme: AppColorTheme) {
         context.appDataStore.edit { it[KEY_APP_THEME] = theme.key }
     }
 
-    val naptanInterval: Flow<NaptanInterval> = context.appDataStore.data.map { prefs ->
-        NaptanInterval.fromKey(prefs[KEY_NAPTAN_INTERVAL])
-    }
+    val naptanInterval: Flow<NaptanInterval> =
+        context.appDataStore.data.map { prefs ->
+            NaptanInterval.fromKey(prefs[KEY_NAPTAN_INTERVAL])
+        }
 
     suspend fun getNaptanIntervalOnce(): NaptanInterval = naptanInterval.first()
 
@@ -180,9 +202,10 @@ class AppPreferences(private val context: Context) {
         context.appDataStore.edit { it[KEY_NAPTAN_INTERVAL] = interval.key }
     }
 
-    val maxStopsOnMap: Flow<Int> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_MAX_STOPS] ?: DEFAULT_MAX_STOPS
-    }
+    val maxStopsOnMap: Flow<Int> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_MAX_STOPS] ?: DEFAULT_MAX_STOPS
+        }
 
     suspend fun getMaxStopsOnce(): Int = maxStopsOnMap.first()
 
@@ -191,9 +214,10 @@ class AppPreferences(private val context: Context) {
     }
 
     /** 0 means never; otherwise minutes between automatic arrivals refreshes. */
-    val arrivalRefreshMinutes: Flow<Int> = context.appDataStore.data.map { prefs ->
-        prefs[KEY_ARRIVAL_REFRESH] ?: DEFAULT_ARRIVAL_REFRESH_MINUTES
-    }
+    val arrivalRefreshMinutes: Flow<Int> =
+        context.appDataStore.data.map { prefs ->
+            prefs[KEY_ARRIVAL_REFRESH] ?: DEFAULT_ARRIVAL_REFRESH_MINUTES
+        }
 
     suspend fun getArrivalRefreshMinutesOnce(): Int = arrivalRefreshMinutes.first()
 
@@ -203,7 +227,11 @@ class AppPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setNaptanState(hash: String, imported: Boolean, epochMs: Long) {
+    suspend fun setNaptanState(
+        hash: String,
+        imported: Boolean,
+        epochMs: Long,
+    ) {
         context.appDataStore.edit {
             it[KEY_NAPTAN_HASH] = hash
             it[KEY_NAPTAN_IMPORTED] = imported
@@ -245,13 +273,14 @@ private val Context.widgetDataStore: DataStore<Preferences> by preferencesDataSt
  * the styling choices, and which stop is currently displayed.
  */
 class WidgetPreferences(private val context: Context) {
-    fun stopIds(appWidgetId: Int): Flow<List<String>> = context.widgetDataStore.data.map { prefs ->
-        prefs[stringPreferencesKey(stopsKey(appWidgetId))]
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?: emptyList()
-    }
+    fun stopIds(appWidgetId: Int): Flow<List<String>> =
+        context.widgetDataStore.data.map { prefs ->
+            prefs[stringPreferencesKey(stopsKey(appWidgetId))]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+        }
 
     suspend fun getStopIds(appWidgetId: Int): List<String> = stopIds(appWidgetId).first()
 
@@ -264,13 +293,17 @@ class WidgetPreferences(private val context: Context) {
     suspend fun getCurrentIndex(appWidgetId: Int): Int =
         context.widgetDataStore.data.map { it[intPreferencesKey(indexKey(appWidgetId))] ?: 0 }.first()
 
-    suspend fun setCurrentIndex(appWidgetId: Int, index: Int) {
+    suspend fun setCurrentIndex(
+        appWidgetId: Int,
+        index: Int,
+    ) {
         context.widgetDataStore.edit { it[intPreferencesKey(indexKey(appWidgetId))] = index }
     }
 
-    fun loopForWidget(appWidgetId: Int): Flow<Boolean> = context.widgetDataStore.data.map { prefs ->
-        prefs[booleanPreferencesKey(loopKey(appWidgetId))] ?: true
-    }
+    fun loopForWidget(appWidgetId: Int): Flow<Boolean> =
+        context.widgetDataStore.data.map { prefs ->
+            prefs[booleanPreferencesKey(loopKey(appWidgetId))] ?: true
+        }
 
     suspend fun getLoopForWidget(appWidgetId: Int): Boolean = loopForWidget(appWidgetId).first()
 
@@ -302,8 +335,12 @@ class WidgetPreferences(private val context: Context) {
     }
 
     private fun stopsKey(id: Int) = "widget_stops_$id"
+
     private fun colorKey(id: Int) = "widget_color_$id"
+
     private fun opacityKey(id: Int) = "widget_opacity_$id"
+
     private fun loopKey(id: Int) = "widget_loop_$id"
+
     private fun indexKey(id: Int) = "widget_index_$id"
 }

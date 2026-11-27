@@ -88,7 +88,10 @@ interface FavouriteDao {
     suspend fun delete(code: String)
 
     @Query("UPDATE favourites SET sortOrder = :order WHERE atcoCode = :code")
-    suspend fun setOrder(code: String, order: Int)
+    suspend fun setOrder(
+        code: String,
+        order: Int,
+    )
 
     @Query("SELECT EXISTS(SELECT 1 FROM favourites WHERE atcoCode = :code)")
     suspend fun isFavourite(code: String): Boolean

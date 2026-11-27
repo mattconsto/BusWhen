@@ -2,9 +2,9 @@ package info.travelwest.ui
 
 import android.app.Application
 import android.location.Location
-import info.travelwest.AppConstants
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import info.travelwest.AppConstants
 import info.travelwest.data.local.AppColorTheme
 import info.travelwest.data.local.NaptanInterval
 import info.travelwest.data.model.ArrivalInfo
@@ -26,8 +26,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -63,92 +63,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    val pendingLargeDownloadBytes: StateFlow<Long?> = appPreferences.pendingLargeDownloadBytes.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        null,
-    )
+    val pendingLargeDownloadBytes: StateFlow<Long?> =
+        appPreferences.pendingLargeDownloadBytes.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            null,
+        )
 
-    val naptanAreas: StateFlow<String> = appPreferences.naptanAreas.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        AppConstants.DEFAULT_NAPTAN_AREAS,
-    )
+    val naptanAreas: StateFlow<String> =
+        appPreferences.naptanAreas.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            AppConstants.DEFAULT_NAPTAN_AREAS,
+        )
 
-    fun setNaptanAreas(areas: String) = viewModelScope.launch {
-        appPreferences.setNaptanAreas(areas)
-    }
-
-    fun dismissLargeNaptanDownload() = viewModelScope.launch {
-        appPreferences.clearPendingLargeDownload()
-    }
-
-    fun confirmLargeNaptanDownload() = viewModelScope.launch {
-        _uiState.update { it.copy(statusMessage = "Downloading stop data…") }
-        val result = runCatching { repository.syncNaptanFromNetwork(allowLarge = true) }
-        val message = when (result.getOrNull()) {
-            NaptanSyncResult.UPDATED -> "Stop data updated."
-            NaptanSyncResult.UNCHANGED -> "Stop data is already up to date."
-            NaptanSyncResult.NEEDS_CONFIRMATION, null -> "Update failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+    fun setNaptanAreas(areas: String) =
+        viewModelScope.launch {
+            appPreferences.setNaptanAreas(areas)
         }
-        _uiState.update { it.copy(statusMessage = message) }
-        if (result.getOrNull() == NaptanSyncResult.UPDATED) {
-            lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
+
+    fun dismissLargeNaptanDownload() =
+        viewModelScope.launch {
+            appPreferences.clearPendingLargeDownload()
         }
-    }
 
-    val lastNaptanSyncEpoch: StateFlow<Long?> = repository.lastNaptanSyncEpoch.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        null,
-    )
+    fun confirmLargeNaptanDownload() =
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Downloading stop data…") }
+            val result = runCatching { repository.syncNaptanFromNetwork(allowLarge = true) }
+            val message =
+                when (result.getOrNull()) {
+                    NaptanSyncResult.UPDATED -> "Stop data updated."
+                    NaptanSyncResult.UNCHANGED -> "Stop data is already up to date."
+                    NaptanSyncResult.NEEDS_CONFIRMATION, null ->
+                        "Update failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                }
+            _uiState.update { it.copy(statusMessage = message) }
+            if (result.getOrNull() == NaptanSyncResult.UPDATED) {
+                lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
+            }
+        }
 
-    val showCancelledBuses: StateFlow<Boolean> = appPreferences.showCancelledBuses.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        true,
-    )
+    val lastNaptanSyncEpoch: StateFlow<Long?> =
+        repository.lastNaptanSyncEpoch.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            null,
+        )
 
-    val showTerminatingBuses: StateFlow<Boolean> = appPreferences.showTerminatingBuses.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        false,
-    )
+    val showCancelledBuses: StateFlow<Boolean> =
+        appPreferences.showCancelledBuses.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            true,
+        )
 
-    val stopPanelSplit: StateFlow<Float> = appPreferences.stopPanelSplit.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        0.5f,
-    )
+    val showTerminatingBuses: StateFlow<Boolean> =
+        appPreferences.showTerminatingBuses.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            false,
+        )
 
-    val appColorTheme: StateFlow<AppColorTheme> = appPreferences.appColorTheme.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        AppColorTheme.TRAVELWEST,
-    )
+    val stopPanelSplit: StateFlow<Float> =
+        appPreferences.stopPanelSplit.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            0.5f,
+        )
 
-    val naptanInterval: StateFlow<NaptanInterval> = appPreferences.naptanInterval.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        NaptanInterval.MONTHLY,
-    )
+    val appColorTheme: StateFlow<AppColorTheme> =
+        appPreferences.appColorTheme.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            AppColorTheme.TRAVELWEST,
+        )
 
-    val maxStopsOnMap: StateFlow<Int> = appPreferences.maxStopsOnMap.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        AppConstants.DEFAULT_STOPS_ON_MAP,
-    )
+    val naptanInterval: StateFlow<NaptanInterval> =
+        appPreferences.naptanInterval.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            NaptanInterval.MONTHLY,
+        )
 
-    val arrivalRefreshMinutes: StateFlow<Int> = appPreferences.arrivalRefreshMinutes.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
-        5,
-    )
+    val maxStopsOnMap: StateFlow<Int> =
+        appPreferences.maxStopsOnMap.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            AppConstants.DEFAULT_STOPS_ON_MAP,
+        )
+
+    val arrivalRefreshMinutes: StateFlow<Int> =
+        appPreferences.arrivalRefreshMinutes.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(AppConstants.FLOW_SUBSCRIPTION_TIMEOUT_MS),
+            5,
+        )
 
     private var pollingJob: Job? = null
     private var currentStopCode: String? = null
+
     /** Tracks calendar-day changes so the timetable rolls over promptly at midnight. */
     private var lastHandledDate: java.time.LocalDate = java.time.LocalDate.now()
+
     /** An explicit date choice from the date picker is never auto-advanced. */
     private var timetableDateManuallySet = false
 
@@ -196,12 +213,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchRequestId = 0
     private var lastBounds: DoubleArray? = null
 
-    fun loadStopsInBounds(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+    fun loadStopsInBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+    ) {
         lastBounds = doubleArrayOf(minLat, maxLat, minLon, maxLon)
         val requestId = ++boundsRequestId
         viewModelScope.launch {
-            val stops = runCatching { repository.stopsInBounds(minLat, maxLat, minLon, maxLon) }
-                .getOrDefault(emptyList())
+            val stops =
+                runCatching { repository.stopsInBounds(minLat, maxLat, minLon, maxLon) }
+                    .getOrDefault(emptyList())
             // Ignore a slower response for an older viewport.
             if (requestId == boundsRequestId) {
                 _uiState.update { it.copy(stops = stops) }
@@ -215,16 +238,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val results = if (query.isBlank()) emptyList() else repository.searchStops(query)
             // Stops already on screen are the most likely target, so show them first.
-            val ordered = if (bounds == null) {
-                results.sortedWith(naturalStopOrder)
-            } else {
-                results.sortedWith(
-                    compareByDescending<StopPointEntity> { stop ->
-                        stop.latitude in bounds[0]..bounds[1] &&
-                            stop.longitude in bounds[2]..bounds[3]
-                    }.then(naturalStopOrder),
-                )
-            }
+            val ordered =
+                if (bounds == null) {
+                    results.sortedWith(naturalStopOrder)
+                } else {
+                    results.sortedWith(
+                        compareByDescending<StopPointEntity> { stop ->
+                            stop.latitude in bounds[0]..bounds[1] &&
+                                stop.longitude in bounds[2]..bounds[3]
+                        }.then(naturalStopOrder),
+                    )
+                }
             if (requestId == searchRequestId) _uiState.update { it.copy(searchResults = ordered) }
         }
     }
@@ -232,54 +256,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearch() = _uiState.update { it.copy(searchResults = emptyList()) }
 
     /** Opens a stop: shows cached data immediately, then refreshes and starts polling. */
-    fun selectStop(stopCode: String) = viewModelScope.launch {
-        pollingJob?.cancel()
-        currentStopCode = stopCode
-        timetableDateManuallySet = false
-        val stop = repository.stop(stopCode)
-        _uiState.update {
-            it.copy(
-                selectedStop = stop,
-                equivalentStops = emptyList(),
-                isLoadingBoard = true,
-                error = null,
-                timetableDate = java.time.LocalDate.now(),
-                timetabledArrivals = emptyList(),
-                lastLiveArrivalEpoch = null,
-            )
-        }
-        runCatching { repository.cachedBoard(stopCode) }
-            .getOrNull()
-            ?.let { cached ->
-                if (currentStopCode == stopCode) {
-                    _uiState.update { it.copy(board = filterBoard(cached)) }
-                }
+    fun selectStop(stopCode: String) =
+        viewModelScope.launch {
+            pollingJob?.cancel()
+            currentStopCode = stopCode
+            timetableDateManuallySet = false
+            val stop = repository.stop(stopCode)
+            _uiState.update {
+                it.copy(
+                    selectedStop = stop,
+                    equivalentStops = emptyList(),
+                    isLoadingBoard = true,
+                    error = null,
+                    timetableDate = java.time.LocalDate.now(),
+                    timetabledArrivals = emptyList(),
+                    lastLiveArrivalEpoch = null,
+                )
             }
-        refreshBoard()
-        startPolling(stopCode)
-        loadOptionalStopExtras(stopCode)
-        loadEquivalentStops(stopCode)
-    }
+            runCatching { repository.cachedBoard(stopCode) }
+                .getOrNull()
+                ?.let { cached ->
+                    if (currentStopCode == stopCode) {
+                        _uiState.update { it.copy(board = filterBoard(cached)) }
+                    }
+                }
+            refreshBoard()
+            startPolling(stopCode)
+            loadOptionalStopExtras(stopCode)
+            loadEquivalentStops(stopCode)
+        }
 
     /** Finds the nearby direction/bay variants offered by the stop screen's switch action. */
     private suspend fun loadEquivalentStops(stopCode: String) {
-        val stops = runCatching { repository.nearbyEquivalentStops(stopCode) }
-            .getOrDefault(emptyList())
+        val stops =
+            runCatching { repository.nearbyEquivalentStops(stopCode) }
+                .getOrDefault(emptyList())
         if (currentStopCode == stopCode) _uiState.update { it.copy(equivalentStops = stops) }
     }
 
     /** Route data is optional: failures leave the board and map working normally. */
-    private fun loadOptionalStopExtras(stopCode: String) = viewModelScope.launch {
-        val routes = runCatching { repository.getRouteData(stopCode) }
-            .getOrDefault(RouteData(emptyList()))
-        if (currentStopCode == stopCode) {
-            _uiState.update { it.copy(routeData = routes) }
-            // Routes arrive after the first timetable load; persist the destination-backed
-            // headsigns now so the widget picks them up too.
-            val state = _uiState.value
-            loadTimetable(stopCode, state.timetableDate, state.lastLiveArrivalEpoch)
+    private fun loadOptionalStopExtras(stopCode: String) =
+        viewModelScope.launch {
+            val routes =
+                runCatching { repository.getRouteData(stopCode) }
+                    .getOrDefault(RouteData(emptyList()))
+            if (currentStopCode == stopCode) {
+                _uiState.update { it.copy(routeData = routes) }
+                // Routes arrive after the first timetable load; persist the destination-backed
+                // headsigns now so the widget picks them up too.
+                val state = _uiState.value
+                loadTimetable(stopCode, state.timetableDate, state.lastLiveArrivalEpoch)
+            }
         }
-    }
 
     /** Loads the whole selected day's timetable after the last live prediction for today. */
     private suspend fun loadTimetable(
@@ -289,14 +317,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): List<ArrivalInfo> {
         // For today, never show departures that have already left — even if live data
         // has no prediction (which would otherwise leave afterEpoch null).
-        val effectiveAfter = if (date == java.time.LocalDate.now()) {
-            maxOf(afterEpoch ?: 0L, System.currentTimeMillis())
-        } else {
-            afterEpoch
-        }
-        val timetabled = runCatching {
-            repository.getTimetabledArrivals(stopCode, date, effectiveAfter)
-        }.getOrDefault(emptyList())
+        val effectiveAfter =
+            if (date == java.time.LocalDate.now()) {
+                maxOf(afterEpoch ?: 0L, System.currentTimeMillis())
+            } else {
+                afterEpoch
+            }
+        val timetabled =
+            runCatching {
+                repository.getTimetabledArrivals(stopCode, date, effectiveAfter)
+            }.getOrDefault(emptyList())
         val routes = _uiState.value.routeData?.routes.orEmpty()
         val enriched = timetabled.map { it.withTimetableDestination(routes, stopCode) }
         if (currentStopCode == stopCode && _uiState.value.timetableDate == date) {
@@ -306,14 +336,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return enriched
     }
 
-    fun setTimetableDate(date: java.time.LocalDate) = viewModelScope.launch {
-        val stopCode = currentStopCode ?: return@launch
-        timetableDateManuallySet = true
-        _uiState.update { it.copy(timetableDate = date) }
-        val after = if (date == java.time.LocalDate.now()) _uiState.value.lastLiveArrivalEpoch else null
-        loadTimetable(stopCode, date, after)
-        refreshBoard()
-    }
+    fun setTimetableDate(date: java.time.LocalDate) =
+        viewModelScope.launch {
+            val stopCode = currentStopCode ?: return@launch
+            timetableDateManuallySet = true
+            _uiState.update { it.copy(timetableDate = date) }
+            val after = if (date == java.time.LocalDate.now()) _uiState.value.lastLiveArrivalEpoch else null
+            loadTimetable(stopCode, date, after)
+            refreshBoard()
+        }
 
     fun closeStop() {
         pollingJob?.cancel()
@@ -333,105 +364,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startPolling(stopCode: String) {
         pollingJob?.cancel()
-        pollingJob = viewModelScope.launch {
-            val minutes = appPreferences.getArrivalRefreshMinutesOnce()
-            if (minutes == 0) return@launch // Never
-            while (isActive && currentStopCode == stopCode) {
-                delay(minutes * AppConstants.MINUTE_MS)
-                refreshBoard()
-            }
-        }
-    }
-
-    fun setShowCancelledBuses(show: Boolean) = viewModelScope.launch {
-        appPreferences.setShowCancelledBuses(show)
-        TravelWestWidgetUpdater.updateAll(getApplication())
-    }
-
-    fun setShowTerminatingBuses(show: Boolean) = viewModelScope.launch {
-        appPreferences.setShowTerminatingBuses(show)
-        TravelWestWidgetUpdater.updateAll(getApplication())
-    }
-
-    fun setStopPanelSplit(split: Float) = viewModelScope.launch {
-        appPreferences.setStopPanelSplit(split)
-    }
-
-    fun setAppColorTheme(theme: AppColorTheme) = viewModelScope.launch {
-        appPreferences.setAppColorTheme(theme)
-    }
-
-    fun setArrivalRefreshMinutes(minutes: Int) = viewModelScope.launch {
-        appPreferences.setArrivalRefreshMinutes(minutes)
-        currentStopCode?.let { startPolling(it) }
-    }
-
-    fun setMaxStopsOnMap(value: Int) = viewModelScope.launch {
-        appPreferences.setMaxStops(value)
-        lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
-    }
-
-    fun setNaptanInterval(interval: NaptanInterval) = viewModelScope.launch {
-        appPreferences.setNaptanInterval(interval)
-        NaptanSyncWorker.ensureScheduled(getApplication())
-    }
-
-    fun refreshBoard() = viewModelScope.launch {
-        val stopCode = currentStopCode ?: return@launch
-        _uiState.update { it.copy(isLoadingBoard = true) }
-        val result = repository.refreshArrivals(stopCode)
-        result.onSuccess { rawBoard ->
-            if (currentStopCode != stopCode) return@onSuccess
-            val lastLive = latestLiveEpoch(rawBoard.arrivals)
-            val today = java.time.LocalDate.now()
-            val date = _uiState.value.timetableDate
-            // A past date must show its whole published day, not be filtered by today's
-            // last live prediction. Only "today" uses that cutoff.
-            loadTimetable(stopCode, date, if (date == today) lastLive else null)
-            // Advance only when the published timetable has no service at all today, and
-            // never override a date the user picked. Just-gone-midnight always has a
-            // service (e.g. 00:09), so it stays on today instead of duplicating it 24h later.
-            if (date == today && !timetableDateManuallySet &&
-                repository.nextTimetableDate(date) != date
-            ) {
-                val next = repository.nextTimetableDate(date.plusDays(1))
-                if (currentStopCode == stopCode) {
-                    _uiState.update { it.copy(timetableDate = next) }
-                    loadTimetable(stopCode, next, null)
+        pollingJob =
+            viewModelScope.launch {
+                val minutes = appPreferences.getArrivalRefreshMinutesOnce()
+                if (minutes == 0) return@launch // Never
+                while (isActive && currentStopCode == stopCode) {
+                    delay(minutes * AppConstants.MINUTE_MS)
+                    refreshBoard()
                 }
             }
-            // Re-read cache so the board includes the timetable we just persisted.
-            val board = filterBoard(runCatching { repository.cachedBoard(stopCode) }.getOrDefault(rawBoard))
-            _uiState.update {
-                it.copy(
-                    board = board,
-                    isLoadingBoard = false,
-                    error = null,
-                    lastLiveArrivalEpoch = lastLive,
-                )
-            }
-            refreshBuses(board, stopCode)
-            // We may just have re-persisted today's timetable after a date rollover.
+    }
+
+    fun setShowCancelledBuses(show: Boolean) =
+        viewModelScope.launch {
+            appPreferences.setShowCancelledBuses(show)
             TravelWestWidgetUpdater.updateAll(getApplication())
-        }.onFailure { error ->
-            if (currentStopCode == stopCode) {
-                _uiState.update { it.copy(isLoadingBoard = false, error = error.message) }
+        }
+
+    fun setShowTerminatingBuses(show: Boolean) =
+        viewModelScope.launch {
+            appPreferences.setShowTerminatingBuses(show)
+            TravelWestWidgetUpdater.updateAll(getApplication())
+        }
+
+    fun setStopPanelSplit(split: Float) =
+        viewModelScope.launch {
+            appPreferences.setStopPanelSplit(split)
+        }
+
+    fun setAppColorTheme(theme: AppColorTheme) =
+        viewModelScope.launch {
+            appPreferences.setAppColorTheme(theme)
+        }
+
+    fun setArrivalRefreshMinutes(minutes: Int) =
+        viewModelScope.launch {
+            appPreferences.setArrivalRefreshMinutes(minutes)
+            currentStopCode?.let { startPolling(it) }
+        }
+
+    fun setMaxStopsOnMap(value: Int) =
+        viewModelScope.launch {
+            appPreferences.setMaxStops(value)
+            lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
+        }
+
+    fun setNaptanInterval(interval: NaptanInterval) =
+        viewModelScope.launch {
+            appPreferences.setNaptanInterval(interval)
+            NaptanSyncWorker.ensureScheduled(getApplication())
+        }
+
+    fun refreshBoard() =
+        viewModelScope.launch {
+            val stopCode = currentStopCode ?: return@launch
+            _uiState.update { it.copy(isLoadingBoard = true) }
+            val result = repository.refreshArrivals(stopCode)
+            result.onSuccess { rawBoard ->
+                if (currentStopCode != stopCode) return@onSuccess
+                val lastLive = latestLiveEpoch(rawBoard.arrivals)
+                val today = java.time.LocalDate.now()
+                val date = _uiState.value.timetableDate
+                // A past date must show its whole published day, not be filtered by today's
+                // last live prediction. Only "today" uses that cutoff.
+                loadTimetable(stopCode, date, if (date == today) lastLive else null)
+                // Advance only when the published timetable has no service at all today, and
+                // never override a date the user picked. Just-gone-midnight always has a
+                // service (e.g. 00:09), so it stays on today instead of duplicating it 24h later.
+                if (date == today && !timetableDateManuallySet &&
+                    repository.nextTimetableDate(date) != date
+                ) {
+                    val next = repository.nextTimetableDate(date.plusDays(1))
+                    if (currentStopCode == stopCode) {
+                        _uiState.update { it.copy(timetableDate = next) }
+                        loadTimetable(stopCode, next, null)
+                    }
+                }
+                // Re-read cache so the board includes the timetable we just persisted.
+                val board = filterBoard(runCatching { repository.cachedBoard(stopCode) }.getOrDefault(rawBoard))
+                _uiState.update {
+                    it.copy(
+                        board = board,
+                        isLoadingBoard = false,
+                        error = null,
+                        lastLiveArrivalEpoch = lastLive,
+                    )
+                }
+                refreshBuses(board, stopCode)
+                // We may just have re-persisted today's timetable after a date rollover.
+                TravelWestWidgetUpdater.updateAll(getApplication())
+            }.onFailure { error ->
+                if (currentStopCode == stopCode) {
+                    _uiState.update { it.copy(isLoadingBoard = false, error = error.message) }
+                }
             }
         }
-    }
 
     private suspend fun filterBoard(board: StopArrivals): StopArrivals {
         val showTerminating = appPreferences.showTerminatingBuses.first()
         val showCancelled = appPreferences.showCancelledBuses.first()
         return board.copy(
-            arrivals = board.arrivals.filter { arrival ->
-                (showTerminating || !arrival.terminatesHere) &&
-                    (showCancelled || !arrival.isCancelled)
-            },
+            arrivals =
+                board.arrivals.filter { arrival ->
+                    (showTerminating || !arrival.terminatesHere) &&
+                        (showCancelled || !arrival.isCancelled)
+                },
         )
     }
 
-    private suspend fun refreshBuses(board: StopArrivals, stopCode: String) {
+    private suspend fun refreshBuses(
+        board: StopArrivals,
+        stopCode: String,
+    ) {
         // Only request buses whose vehicle IDs appear in this stop's RTI predictions.
         val vehicleIdsByLine = vehiclesByLine(board.arrivals)
         if (vehicleIdsByLine.isEmpty()) {
@@ -442,30 +486,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(buses = buses) }
     }
 
-    fun toggleFavourite(stopCode: String) = viewModelScope.launch {
-        repository.toggleFavourite(stopCode)
-    }
+    fun toggleFavourite(stopCode: String) =
+        viewModelScope.launch {
+            repository.toggleFavourite(stopCode)
+        }
 
-    fun reorderFavourites(orderedCodes: List<String>) = viewModelScope.launch {
-        repository.reorderFavourites(orderedCodes)
-    }
+    fun reorderFavourites(orderedCodes: List<String>) =
+        viewModelScope.launch {
+            repository.reorderFavourites(orderedCodes)
+        }
 
-    fun syncNaptanNow() = viewModelScope.launch {
-        _uiState.update { it.copy(statusMessage = "Checking for stop data updates…") }
-        val result = runCatching { repository.syncNaptanFromNetwork() }
-        val message = result.getOrNull().let { syncResult ->
-            when (syncResult) {
-                NaptanSyncResult.UPDATED -> "Stop data updated."
-                NaptanSyncResult.UNCHANGED -> "Stop data is already up to date."
-                NaptanSyncResult.NEEDS_CONFIRMATION -> "The stop data feed is large. Please confirm the download."
-                null -> "Update failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+    fun syncNaptanNow() =
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Checking for stop data updates…") }
+            val result = runCatching { repository.syncNaptanFromNetwork() }
+            val message =
+                result.getOrNull().let { syncResult ->
+                    when (syncResult) {
+                        NaptanSyncResult.UPDATED -> "Stop data updated."
+                        NaptanSyncResult.UNCHANGED -> "Stop data is already up to date."
+                        NaptanSyncResult.NEEDS_CONFIRMATION ->
+                            "The stop data feed is large. Please confirm the download."
+                        null -> "Update failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                    }
+                }
+            _uiState.update { it.copy(statusMessage = message, isInitializing = false) }
+            if (result.getOrNull() == NaptanSyncResult.UPDATED) {
+                lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
             }
         }
-        _uiState.update { it.copy(statusMessage = message, isInitializing = false) }
-        if (result.getOrNull() == NaptanSyncResult.UPDATED) {
-            lastBounds?.let { loadStopsInBounds(it[0], it[1], it[2], it[3]) }
-        }
-    }
 
     fun useLocation(location: Location?) {
         location?.let {
@@ -478,7 +527,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var mainMapCamera: MapCamera? = null
         private set
 
-    fun saveMainMapCamera(latitude: Double, longitude: Double, zoom: Double) {
+    fun saveMainMapCamera(
+        latitude: Double,
+        longitude: Double,
+        zoom: Double,
+    ) {
         mainMapCamera = MapCamera(latitude, longitude, zoom)
     }
 }

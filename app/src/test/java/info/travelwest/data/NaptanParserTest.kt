@@ -7,7 +7,8 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 
 class NaptanParserTest {
-    private val sample = """
+    private val sample =
+        """
         <?xml version="1.0" encoding="utf-8"?>
         <NaPTAN xmlns="http://www.naptan.org.uk/" CreationDateTime="2026-01-01T00:00:00" RevisionNumber="7">
           <StopPoints>
@@ -39,7 +40,7 @@ class NaptanParserTest {
             </StopPoint>
           </StopPoints>
         </NaPTAN>
-    """.trimIndent()
+        """.trimIndent()
 
     @Test
     fun parsesActiveStopWithFields() {

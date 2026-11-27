@@ -57,4 +57,3 @@ data class StopNoticeEntity(
     val notice: String,
     val fetchedAt: Long,
 )
-

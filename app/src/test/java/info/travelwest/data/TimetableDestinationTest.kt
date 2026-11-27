@@ -7,7 +7,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TimetableDestinationTest {
-    private fun arrival(headsign: String, timetabled: Boolean) = ArrivalInfo(
+    private fun arrival(
+        headsign: String,
+        timetabled: Boolean,
+    ) = ArrivalInfo(
         lineName = "R2",
         headsign = headsign,
         scheduledEpochMs = 1_000L,
@@ -19,16 +22,17 @@ class TimetableDestinationTest {
         isTimetabled = timetabled,
     )
 
-    private val route = RouteInfo(
-        lineName = "R2",
-        direction = "inbound",
-        serviceCode = "40-R2-_-y10-1,in",
-        description = "Southdown - Ralph Allen School",
-        operator = "Abus",
-        allStopCodes = listOf("0180BAC30288"),
-        futureStops = emptyList(),
-        geometry = emptyList(),
-    )
+    private val route =
+        RouteInfo(
+            lineName = "R2",
+            direction = "inbound",
+            serviceCode = "40-R2-_-y10-1,in",
+            description = "Southdown - Ralph Allen School",
+            operator = "Abus",
+            allStopCodes = listOf("0180BAC30288"),
+            futureStops = emptyList(),
+            geometry = emptyList(),
+        )
 
     @Test
     fun blankTimetableHeadsignUsesRouteDestination() {
@@ -43,7 +47,10 @@ class TimetableDestinationTest {
 
     @Test
     fun existingHeadsignIsPreserved() {
-        assertEquals("Southdown", arrival("Southdown", true).withTimetableDestination(listOf(route), "0180BAC30288").headsign)
+        assertEquals(
+            "Southdown",
+            arrival("Southdown", true).withTimetableDestination(listOf(route), "0180BAC30288").headsign,
+        )
     }
 
     @Test

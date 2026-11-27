@@ -28,22 +28,23 @@ fun TravelWestTheme(
     content: @Composable () -> Unit,
 ) {
     val theme by rememberAppColorTheme()
-    val colorScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = Color(theme.primaryDark),
-            secondary = Color(theme.secondaryDark),
-            background = Color(theme.backgroundDark),
-            surface = Color(theme.backgroundDark),
-            error = Color(0xFFEF9A9A),
-        )
-    } else {
-        lightColorScheme(
-            primary = Color(theme.primaryLight),
-            secondary = Color(theme.secondaryLight),
-            background = Color(theme.backgroundLight),
-            surface = Color(theme.backgroundLight),
-            error = Color(0xFFD32F2F),
-        )
-    }
+    val colorScheme =
+        if (darkTheme) {
+            darkColorScheme(
+                primary = Color(theme.primaryDark),
+                secondary = Color(theme.secondaryDark),
+                background = Color(theme.backgroundDark),
+                surface = Color(theme.backgroundDark),
+                error = Color(0xFFEF9A9A),
+            )
+        } else {
+            lightColorScheme(
+                primary = Color(theme.primaryLight),
+                secondary = Color(theme.secondaryLight),
+                background = Color(theme.backgroundLight),
+                surface = Color(theme.backgroundLight),
+                error = Color(0xFFD32F2F),
+            )
+        }
     MaterialTheme(colorScheme = colorScheme, content = content)
 }

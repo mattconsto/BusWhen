@@ -2,9 +2,9 @@ package info.travelwest.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,24 +41,26 @@ fun NaptanAreasScreen(
     var selected by remember(saved) { mutableStateOf(saved.split(',').filter { it.isNotBlank() }.toSet()) }
     var query by remember { mutableStateOf("") }
 
-    val areas = remember(query, selected) {
-        val q = query.trim()
-        val filtered = if (q.isBlank()) {
-            AtcoAreas.all
-        } else {
-            AtcoAreas.all.filter {
-                it.code.contains(q, ignoreCase = true) ||
-                    it.name.contains(q, ignoreCase = true) ||
-                    it.region.contains(q, ignoreCase = true)
-            }
+    val areas =
+        remember(query, selected) {
+            val q = query.trim()
+            val filtered =
+                if (q.isBlank()) {
+                    AtcoAreas.all
+                } else {
+                    AtcoAreas.all.filter {
+                        it.code.contains(q, ignoreCase = true) ||
+                            it.name.contains(q, ignoreCase = true) ||
+                            it.region.contains(q, ignoreCase = true)
+                    }
+                }
+            filtered.sortedWith(
+                compareByDescending<info.travelwest.data.model.AtcoArea> { it.code in selected }
+                    .then { a, b ->
+                        naturalCompare("${a.code} – ${a.name}", "${b.code} – ${b.name}")
+                    },
+            )
         }
-        filtered.sortedWith(
-            compareByDescending<info.travelwest.data.model.AtcoArea> { it.code in selected }
-                .then { a, b ->
-                    naturalCompare("${a.code} – ${a.name}", "${b.code} – ${b.name}")
-                },
-        )
-    }
 
     Scaffold(
         modifier = modifier,
@@ -84,9 +86,10 @@ fun NaptanAreasScreen(
                         onBack()
                     },
                     enabled = selected.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                 ) {
                     Text("Save regions (${selected.size} selected)")
                 }
@@ -94,10 +97,11 @@ fun NaptanAreasScreen(
         },
     ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 16.dp),
         ) {
             OutlinedTextField(
                 value = query,
@@ -109,34 +113,36 @@ fun NaptanAreasScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 0.dp,
-                    vertical = 12.dp,
-                ),
+                contentPadding =
+                    androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 0.dp,
+                        vertical = 12.dp,
+                    ),
             ) {
                 items(areas) { area ->
                     val isSelected = area.code in selected
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selected = if (isSelected) selected - area.code else selected + area.code
-                            }
-                            .padding(vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selected = if (isSelected) selected - area.code else selected + area.code
+                                }
+                                .padding(vertical = 4.dp),
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     ) {
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = null,
-                                modifier = Modifier.padding(end = 12.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = "${area.code} – ${area.name}", style = MaterialTheme.typography.bodyMedium)
-                                Text(text = area.region, style = MaterialTheme.typography.bodySmall)
-                            }
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null,
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = "${area.code} – ${area.name}", style = MaterialTheme.typography.bodyMedium)
+                            Text(text = area.region, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
         }
+    }
 }

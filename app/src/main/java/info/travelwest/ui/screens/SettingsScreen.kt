@@ -9,20 +9,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -69,10 +69,11 @@ fun SettingsScreen(
     LaunchedEffect(refreshMinutes) { refreshSlider = refreshMinutes.toFloat() }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -80,7 +81,7 @@ fun SettingsScreen(
                 Text("Colour theme", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Changes the app colours and the palette used to colour-code bus lines.",
+                    text = "App colours and the bus line colour palette.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -88,18 +89,25 @@ fun SettingsScreen(
                     AppColorTheme.entries.forEach { option ->
                         val isSelected = appColorTheme == option
                         Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(64.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { viewModel.setAppColorTheme(option) },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setAppColorTheme(option) },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            border = if (isSelected) {
-                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                            } else {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            },
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                            border =
+                                if (isSelected) {
+                                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                } else {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                },
                         ) {
                             Column(
                                 modifier = Modifier.padding(4.dp),
@@ -107,16 +115,22 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 Surface(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(RoundedCornerShape(50)),
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .clip(RoundedCornerShape(50)),
                                     color = Color(option.primaryLight),
                                 ) {}
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = option.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                 )
                             }
                         }
@@ -130,7 +144,7 @@ fun SettingsScreen(
                 Text("Stop data", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "The bus stop list is bundled with the app and can be checked for changes automatically.",
+                    text = "The stop list is bundled with the app and can be checked for updates.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -144,7 +158,7 @@ fun SettingsScreen(
                         onClick = { viewModel.syncNaptanNow() },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Check for stop data updates")
+                        Text("Check for updates")
                     }
                     Spacer(Modifier.width(8.dp))
                     androidx.compose.material3.IconButton(onClick = onOpenNaptanAreas) {
@@ -189,7 +203,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = "Favourite stops are always shown; when there are more stops in view than this limit, the rest are sampled.",
+                    text = "Favourites always show; other stops are sampled.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Slider(
@@ -211,7 +225,9 @@ fun SettingsScreen(
                 Text("Arrivals", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Refresh arrivals: ${if (refreshSlider.roundToInt() == 0) "Never" else "${refreshSlider.roundToInt()} min"}",
+                    text =
+                        "Refresh arrivals: " +
+                            "${if (refreshSlider.roundToInt() == 0) "Never" else "${refreshSlider.roundToInt()} min"}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Slider(
@@ -227,9 +243,10 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.setShowCancelledBuses(!showCancelledBuses) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setShowCancelledBuses(!showCancelledBuses) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.material3.Checkbox(
@@ -240,16 +257,17 @@ fun SettingsScreen(
                     Column {
                         Text(text = "Show cancelled buses", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Buses that disappear from the live feed before their scheduled time.",
+                            text = "Buses missing from the live feed before departure.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.setShowTerminatingBuses(!showTerminatingBuses) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setShowTerminatingBuses(!showTerminatingBuses) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.material3.Checkbox(
@@ -258,9 +276,9 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Column {
-                        Text(text = "Show buses which terminate here", style = MaterialTheme.typography.bodyMedium)
+                        Text(text = "Show terminating buses", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Buses with no departure time are ending their route at this stop.",
+                            text = "Buses ending their route here.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -269,7 +287,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "Map tiles © OpenStreetMap contributors. The map centres on your location when permission is granted.",
+            text = "Map tiles © OpenStreetMap contributors. Centres on your location.",
             style = MaterialTheme.typography.bodySmall,
         )
 
@@ -279,8 +297,7 @@ fun SettingsScreen(
                 title = { Text("Large stop data download") },
                 text = {
                     Text(
-                        "The selected regions produce a stop data file of about " +
-                            "${"%.1f".format(bytes / (1024f * 1024f))} MB. Download it anyway?",
+                        "Selected regions need about ${"%.1f".format(bytes / (1024f * 1024f))} MB. Download anyway?",
                     )
                 },
                 confirmButton = {
