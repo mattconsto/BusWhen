@@ -2,6 +2,7 @@ package info.travelwest.data
 
 import info.travelwest.data.model.RouteInfo
 import info.travelwest.data.model.StopPointEntity
+import info.travelwest.ui.util.routeChipIndices
 import info.travelwest.ui.util.routeChipLabel
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -31,11 +32,40 @@ class RouteLabelTest {
         description = description,
         operator = null,
         allStopCodes = codes.map { it.atcoCode },
-        futureStops = emptyList(),
+        futureStops = codes.drop(1),
         geometry = emptyList(),
         allStops = codes,
         isLoop = loop,
     )
+
+    @Test
+    fun identicalStopsOnOneLineShareASingleChip() {
+        val stops = listOf(stop("s", "Perrymead"), stop("b", "Bus Station"))
+        val first = route("SKY", stops)
+        val second =
+            first.copy(
+                serviceCode = "other-service",
+                description = "Different leg",
+                geometry = listOf(listOf(info.travelwest.data.model.MapPoint(51.4, -2.6))),
+            )
+        val otherLine = route("1", stops)
+        assertEquals(listOf(0, 2), routeChipIndices(listOf(first, second, otherLine)))
+    }
+
+    @Test
+    fun differentStopListsOnOneLineGetSeparateChips() {
+        val a = route("SKY", listOf(stop("s", "Perrymead"), stop("a", "A")))
+        val b = route("SKY", listOf(stop("s", "Perrymead"), stop("b", "B")))
+        val aAgain = route("SKY", listOf(stop("s", "Perrymead"), stop("a", "A")))
+        assertEquals(listOf(0, 1), routeChipIndices(listOf(a, b, aAgain)))
+    }
+
+    @Test
+    fun terminusStopHasNoRouteChip() {
+        val terminus = route("SKY", listOf(stop("s", "Perrymead")))
+        val onward = route("1", listOf(stop("s", "Perrymead"), stop("b", "Bus Station")))
+        assertEquals(listOf(1), routeChipIndices(listOf(terminus, onward)))
+    }
 
     @Test
     fun uniqueLineUsesOnlyNumber() {

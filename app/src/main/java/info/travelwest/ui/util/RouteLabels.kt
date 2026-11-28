@@ -3,6 +3,20 @@ package info.travelwest.ui.util
 import info.travelwest.data.model.RouteInfo
 import info.travelwest.data.model.StopPointEntity
 
+/**
+ * Routes with the same line and stop sequence offer the same journey even when their
+ * service codes or polylines differ, so the stop sheet only needs one chip for them.
+ * A terminus has no future stops to catch, so it is left out entirely.
+ * Returns positions into [routes] so the caller can keep using the full route list.
+ */
+internal fun routeChipIndices(routes: List<RouteInfo>): List<Int> {
+    val seen = mutableSetOf<Pair<String, List<String>>>()
+    return routes.indices.filter { index ->
+        val route = routes[index]
+        route.futureStops.isNotEmpty() && seen.add(route.lineName to route.allStopCodes)
+    }
+}
+
 private fun stopLabel(stop: StopPointEntity?): String? {
     val name = stop?.commonName?.trim().takeUnless { it.isNullOrBlank() } ?: return null
     val indicator = stop?.indicator?.trim().takeUnless { it.isNullOrBlank() }

@@ -136,10 +136,10 @@ complexity:
     threshold: 330
   LongParameterList:
     active: true
-    # Composables pass all their state explicitly, Retrofit mirrors API query params,
-    # and the repository constructor is a DI graph. 22/11 covers the largest cases.
-    functionThreshold: 22
-    constructorThreshold: 11
+    # Parameter objects cover the large APIs; Retrofit's query method and the
+    # repository's DI constructor remain the only wide signatures.
+    functionThreshold: 7
+    constructorThreshold: 8
     ignoreDefaultParameters: false
     ignoreDataClasses: true
     ignoreAnnotatedParameter: []

@@ -6,6 +6,7 @@ import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
 
+/** Live RTI endpoint; route metadata lives on a separate host. */
 interface TravelWestService {
     /** Keyed by stop AtcoCode. */
     @GET("api/idox/rti/stops/{stopCode}")
@@ -23,7 +24,6 @@ interface TravelWestService {
         @Query("atcoCode") atcoCode: String,
         @Query("filterByVehicle") filterByVehicle: Int = 1,
         @Query("vehicles", encoded = true) vehicles: String,
-        @Query("stopsAtcoCodes", encoded = true) stopsAtcoCodes: String = "",
         @Query("multipleDirections") multipleDirections: Int = 0,
     ): Map<String, List<BusLocation>>
 }

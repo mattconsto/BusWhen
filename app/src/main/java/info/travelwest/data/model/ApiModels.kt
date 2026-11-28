@@ -11,6 +11,7 @@ data class RtiResponse(
 )
 
 @Serializable
+/** One live prediction; feed fields are nullable by design. */
 data class RtiItem(
     val vehicleID: String? = null,
     val agencyCode: String? = null,

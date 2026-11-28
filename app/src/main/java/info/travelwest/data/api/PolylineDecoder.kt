@@ -3,6 +3,11 @@ package info.travelwest.data.api
 import info.travelwest.AppConstants
 import info.travelwest.data.model.MapPoint
 
+private const val ASCII_OFFSET = 63
+private const val VALUE_MASK = 0x1f
+private const val CONTINUATION_BIT = 0x20
+private const val SHIFT_STEP = 5
+
 /** Decodes Google's encoded polyline format used by the route geometry field. */
 fun decodePolyline(encoded: String): List<MapPoint> {
     val points = mutableListOf<MapPoint>()
@@ -32,10 +37,10 @@ private fun decodeNext(
     var byte: Int
     do {
         if (index >= encoded.length) break
-        byte = encoded[index++].code - 63
-        result = result or ((byte and 0x1f) shl shift)
-        shift += 5
-    } while (byte >= 0x20)
+        byte = encoded[index++].code - ASCII_OFFSET
+        result = result or ((byte and VALUE_MASK) shl shift)
+        shift += SHIFT_STEP
+    } while (byte >= CONTINUATION_BIT)
     val value = if (result and 1 != 0) (result shr 1).inv() else result shr 1
     return value to index
 }

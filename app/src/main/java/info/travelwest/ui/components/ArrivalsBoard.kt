@@ -47,17 +47,33 @@ import java.time.format.DateTimeFormatter
 
 private val timeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
 
-/** Arrivals board with the line notice shown in-app (never in the widget). */
+/** Data displayed by the board, grouped so the composable takes a small API. */
+data class ArrivalsBoardState(
+    val board: StopArrivals?,
+    val isLoading: Boolean,
+    val error: String?,
+    val timetableLabel: String? = null,
+)
+
+/** Callbacks for rows and the timetable date label. */
+data class ArrivalsBoardActions(
+    val onArrivalClick: (ArrivalInfo) -> Unit = {},
+    val onTimetableLabelClick: () -> Unit = {},
+)
+
+/** Rows are ordered by actual arrival time; line notices stay in-app. */
 @Composable
 fun ArrivalsBoard(
-    board: StopArrivals?,
-    isLoading: Boolean,
-    error: String?,
-    onArrivalClick: (ArrivalInfo) -> Unit = {},
-    timetableLabel: String? = null,
-    onTimetableLabelClick: () -> Unit = {},
+    state: ArrivalsBoardState,
+    actions: ArrivalsBoardActions = ArrivalsBoardActions(),
     modifier: Modifier = Modifier,
 ) {
+    val board = state.board
+    val isLoading = state.isLoading
+    val error = state.error
+    val timetableLabel = state.timetableLabel
+    val onArrivalClick = actions.onArrivalClick
+    val onTimetableLabelClick = actions.onTimetableLabelClick
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),

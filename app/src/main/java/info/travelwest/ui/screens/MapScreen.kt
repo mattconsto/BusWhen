@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.dp
 import info.travelwest.AppConstants
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.ui.MainViewModel
+import info.travelwest.ui.components.MapData
+import info.travelwest.ui.components.MapInteractionCallbacks
+import info.travelwest.ui.components.MapViewOptions
 import info.travelwest.ui.components.OsmMapView
 import info.travelwest.ui.theme.rememberAppColorTheme
 import info.travelwest.ui.util.LocationHelper
@@ -46,6 +49,7 @@ import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.ui.util.stopDisplayName
 import org.osmdroid.util.GeoPoint
 
+/** Bounds changes drive stop queries to keep the in-memory set small. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(
@@ -106,27 +110,36 @@ fun MapScreen(
     Box(modifier = modifier.fillMaxSize()) {
         OsmMapView(
             modifier = Modifier.fillMaxSize(),
-            stops = state.stops,
-            favouriteCodes = state.favouriteCodes,
-            appColorTheme = theme,
-            userLocation = userLocation,
-            center = center,
-            zoom = initialZoom,
-            recenterToken = state.recenterToken,
-            followUser = followingUser,
-            onBoundsChanged = { south, north, west, east ->
-                viewModel.loadStopsInBounds(south, north, west, east)
-            },
-            onStopClick = onOpenStop,
-            onClusterClick = { stops -> clusterStops = stops },
-            onCameraChanged = { geo, zoom ->
-                viewModel.saveMainMapCamera(geo.latitude, geo.longitude, zoom)
-            },
-            onUserPan = { geo, zoom ->
-                followingUser = false
-                center = geo
-                viewModel.saveMainMapCamera(geo.latitude, geo.longitude, zoom)
-            },
+            data =
+                MapData(
+                    stops = state.stops,
+                    favouriteCodes = state.favouriteCodes,
+                ),
+            options =
+                MapViewOptions(
+                    appColorTheme = theme,
+                    userLocation = userLocation,
+                    center = center,
+                    zoom = initialZoom,
+                    recenterToken = state.recenterToken,
+                    followUser = followingUser,
+                ),
+            callbacksConfig =
+                MapInteractionCallbacks(
+                    onBoundsChanged = { south, north, west, east ->
+                        viewModel.loadStopsInBounds(south, north, west, east)
+                    },
+                    onStopClick = onOpenStop,
+                    onClusterClick = { stops -> clusterStops = stops },
+                    onCameraChanged = { geo, zoom ->
+                        viewModel.saveMainMapCamera(geo.latitude, geo.longitude, zoom)
+                    },
+                    onUserPan = { geo, zoom ->
+                        followingUser = false
+                        center = geo
+                        viewModel.saveMainMapCamera(geo.latitude, geo.longitude, zoom)
+                    },
+                ),
         )
 
         Column(

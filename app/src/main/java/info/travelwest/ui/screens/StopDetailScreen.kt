@@ -48,23 +48,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import info.travelwest.AppConstants
+import info.travelwest.data.model.RouteInfo
+import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.model.withNow
 import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.components.ArrivalsBoard
+import info.travelwest.ui.components.ArrivalsBoardActions
+import info.travelwest.ui.components.ArrivalsBoardState
+import info.travelwest.ui.components.MapData
+import info.travelwest.ui.components.MapInteractionCallbacks
+import info.travelwest.ui.components.MapViewOptions
 import info.travelwest.ui.components.OsmMapView
 import info.travelwest.ui.theme.rememberAppColorTheme
 import info.travelwest.ui.util.LineColors
-import info.travelwest.ui.util.abbreviatePlaceName
 import info.travelwest.ui.util.naturalStopOrder
+import info.travelwest.ui.util.routeChipIndices
 import info.travelwest.ui.util.routeChipLabel
 import info.travelwest.ui.util.stopDisplayName
 import org.osmdroid.util.GeoPoint
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+/** Arrivals and remaining route stops share space with a resizable map. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StopDetailScreen(
@@ -100,14 +109,14 @@ fun StopDetailScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(abbreviatePlaceName(stop?.commonName ?: "Stop details")) },
+                title = { StopHeaderTitle(stop) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.refreshBoard() }) {
+                    IconButton(onClick = { viewModel.refreshBoard(force = true) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh arrivals")
                     }
                     if (alternatives.isNotEmpty()) {
@@ -167,7 +176,11 @@ fun StopDetailScreen(
             line: String,
             hint: String? = null,
         ) {
-            val candidates = routes.withIndex().filter { it.value.lineName.equals(line, ignoreCase = true) }
+            val candidates =
+                routes.withIndex().filter {
+                    it.value.futureStops.isNotEmpty() &&
+                        it.value.lineName.equals(line, ignoreCase = true)
+                }
             if (candidates.isEmpty()) return
             val chosen =
                 if (candidates.size == 1 || hint.isNullOrBlank()) {
@@ -194,7 +207,7 @@ fun StopDetailScreen(
                     ?.minByOrNull { it.scheduledEpochMs ?: Long.MAX_VALUE }
                     ?.takeIf { it.lineName.isNotBlank() }
                     ?: return@LaunchedEffect
-            if (routes.any { it.lineName.equals(first.lineName, ignoreCase = true) }) {
+            if (routeChipIndices(routes).any { routes[it].lineName.equals(first.lineName, ignoreCase = true) }) {
                 selectRouteForLine(first.lineName, first.headsign)
                 autoSelectedRoute = true
             }
@@ -208,45 +221,37 @@ fun StopDetailScreen(
                     .onSizeChanged { availableHeight.floatValue = it.height.toFloat() },
         ) {
             ArrivalsBoard(
-                board =
-                    state.board?.let { raw ->
-                        raw.copy(
-                            arrivals =
-                                raw.arrivals
-                                    .map { arrival ->
-                                        arrival.withNow(state.now).copy(
-                                            operator =
-                                                arrival.operator
-                                                    ?: routes.firstOrNull { it.lineName == arrival.lineName }?.operator,
-                                        )
-                                    }
-                                    .sortedBy { it.countdownTargetEpochMs ?: Long.MAX_VALUE },
-                        )
-                    },
-                isLoading = state.isLoadingBoard,
-                error = state.error,
-                onArrivalClick = { arrival ->
-                    if (arrival.lineName.isNotBlank()) {
-                        selectRouteForLine(arrival.lineName, arrival.headsign)
-                    }
-                },
-                timetableLabel =
-                    when (state.timetableDate) {
-                        LocalDate.now() -> "Today"
-                        LocalDate.now().plusDays(1) -> "Tomorrow"
-                        else -> state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM"))
-                    },
-                onTimetableLabelClick = {
-                    DatePickerDialog(
-                        context,
-                        { _, year, month, day ->
-                            viewModel.setTimetableDate(LocalDate.of(year, month + 1, day))
+                state =
+                    ArrivalsBoardState(
+                        board = state.board?.let { boardWithOperators(it, state.now, routes) },
+                        isLoading = state.isLoadingBoard,
+                        error = state.error,
+                        timetableLabel =
+                            when (state.timetableDate) {
+                                LocalDate.now() -> "Today"
+                                LocalDate.now().plusDays(1) -> "Tomorrow"
+                                else -> state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM"))
+                            },
+                    ),
+                actions =
+                    ArrivalsBoardActions(
+                        onArrivalClick = { arrival ->
+                            if (arrival.lineName.isNotBlank()) {
+                                selectRouteForLine(arrival.lineName, arrival.headsign)
+                            }
                         },
-                        state.timetableDate.year,
-                        state.timetableDate.monthValue - 1,
-                        state.timetableDate.dayOfMonth,
-                    ).show()
-                },
+                        onTimetableLabelClick = {
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    viewModel.setTimetableDate(LocalDate.of(year, month + 1, day))
+                                },
+                                state.timetableDate.year,
+                                state.timetableDate.monthValue - 1,
+                                state.timetableDate.dayOfMonth,
+                            ).show()
+                        },
+                    ),
                 modifier = Modifier.weight(currentSplit),
             )
 
@@ -290,27 +295,36 @@ fun StopDetailScreen(
             ) {
                 OsmMapView(
                     modifier = Modifier.fillMaxSize(),
-                    stops = listOfNotNull(stop) + (selectedRoute?.futureStops.orEmpty()),
-                    favouriteCodes = state.favouriteCodes,
-                    buses = state.buses,
-                    routeGeometry = selectedRoute?.geometry.orEmpty(),
-                    routeColor =
-                        selectedRoute?.lineName?.takeIf { it.isNotBlank() }
-                            ?.let { LineColors.argb(it, theme) },
-                    selectedStopCode = stopCode,
-                    alwaysFullStopIcons = true,
-                    clusteringEnabled = false,
-                    onStopClick = onOpenStop,
-                    onBusClick = { bus ->
-                        if (bus.lineName.isNotBlank()) {
-                            selectRouteForLine(bus.lineName, bus.destinationAtcoCode)
-                        }
-                    },
-                    appColorTheme = theme,
-                    center = centre,
-                    zoom = AppConstants.DETAIL_MAP_ZOOM,
+                    data =
+                        MapData(
+                            stops = listOfNotNull(stop) + (selectedRoute?.futureStops.orEmpty()),
+                            favouriteCodes = state.favouriteCodes,
+                            buses = state.buses,
+                            routeGeometry = selectedRoute?.geometry.orEmpty(),
+                            routeColor =
+                                selectedRoute?.lineName?.takeIf { it.isNotBlank() }
+                                    ?.let { LineColors.argb(it, theme) },
+                            selectedStopCode = stopCode,
+                        ),
+                    options =
+                        MapViewOptions(
+                            alwaysFullStopIcons = true,
+                            clusteringEnabled = false,
+                            appColorTheme = theme,
+                            center = centre,
+                            zoom = AppConstants.DETAIL_MAP_ZOOM,
+                        ),
+                    callbacksConfig =
+                        MapInteractionCallbacks(
+                            onStopClick = onOpenStop,
+                            onBusClick = { bus ->
+                                if (bus.lineName.isNotBlank()) {
+                                    selectRouteForLine(bus.lineName, bus.destinationAtcoCode)
+                                }
+                            },
+                        ),
                 )
-                if (routes.isNotEmpty()) {
+                if (routeChipIndices(routes).isNotEmpty()) {
                     androidx.compose.material3.Button(
                         onClick = { showRouteStops = true },
                         modifier =
@@ -378,7 +392,8 @@ fun StopDetailScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    routes.forEachIndexed { index, route ->
+                    routeChipIndices(routes).forEach { index ->
+                        val route = routes[index]
                         FilterChip(
                             selected = index == selectedRouteIndex,
                             onClick = { selectedRouteIndex = index },
@@ -421,3 +436,44 @@ fun StopDetailScreen(
         }
     }
 }
+
+/** Direction sits under the name because the name alone is ambiguous at shared stops. */
+@Composable
+private fun StopHeaderTitle(stop: StopPointEntity?) {
+    Column {
+        Text(
+            text = stop?.commonName?.takeIf { it.isNotBlank() } ?: "Stop details",
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        stop?.indicator?.trim()?.takeIf { it.isNotEmpty() }?.let { direction ->
+            Text(
+                text = direction,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Adds route operators and sorts the board by actual arrival time. */
+private fun boardWithOperators(
+    board: StopArrivals,
+    now: Long,
+    routes: List<RouteInfo>,
+): StopArrivals =
+    board.copy(
+        arrivals =
+            board.arrivals
+                .map { arrival ->
+                    arrival.withNow(now).copy(
+                        operator =
+                            arrival.operator
+                                ?: routes.firstOrNull { it.lineName == arrival.lineName }?.operator,
+                    )
+                }
+                .sortedBy { it.countdownTargetEpochMs ?: Long.MAX_VALUE },
+    )

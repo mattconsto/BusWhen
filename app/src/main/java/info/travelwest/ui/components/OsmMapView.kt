@@ -29,6 +29,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import info.travelwest.AppConstants
+import info.travelwest.BrandColors
 import info.travelwest.R
 import info.travelwest.data.local.AppColorTheme
 import info.travelwest.data.model.BusOnMap
@@ -67,35 +68,66 @@ private class MapCallbacks {
     var onCameraChanged: ((GeoPoint, Double) -> Unit)? = null
 }
 
-/**
- * Reusable osmdroid map. Stops, favourites and live buses are rendered as markers.
- * The map is fully pannable/zoomable; bounds changes are reported so the caller can
- * query only the stops currently visible.
- */
+/** Overlays to draw on the map. */
+data class MapData(
+    val stops: List<StopPointEntity> = emptyList(),
+    val favouriteCodes: Set<String> = emptySet(),
+    val buses: List<BusOnMap> = emptyList(),
+    val routeGeometry: List<List<MapPoint>> = emptyList(),
+    val routeColor: Int? = null,
+    val selectedStopCode: String? = null,
+)
+
+/** Initial camera state and rendering options. */
+data class MapViewOptions(
+    val alwaysFullStopIcons: Boolean = false,
+    val clusteringEnabled: Boolean = true,
+    val appColorTheme: AppColorTheme = AppColorTheme.TRAVELWEST,
+    val userLocation: UserLocation? = null,
+    val center: GeoPoint = GeoPoint(AppConstants.DEFAULT_LAT, AppConstants.DEFAULT_LON),
+    val zoom: Double = AppConstants.DEFAULT_ZOOM,
+    val recenterToken: Int = 0,
+    val followUser: Boolean = false,
+)
+
+/** Callbacks for map interactions. */
+data class MapInteractionCallbacks(
+    val onBoundsChanged: (Double, Double, Double, Double) -> Unit = { _, _, _, _ -> },
+    val onStopClick: (String) -> Unit = {},
+    val onClusterClick: (List<StopPointEntity>) -> Unit = {},
+    val onBusClick: (BusOnMap) -> Unit = {},
+    val onUserPan: (GeoPoint, Double) -> Unit = { _, _ -> },
+    val onCameraChanged: (GeoPoint, Double) -> Unit = { _, _ -> },
+)
+
+/** Reusable map; overlays rebuild only when inputs change, so panning stays cheap. */
 @Composable
 fun OsmMapView(
     modifier: Modifier = Modifier,
-    stops: List<StopPointEntity> = emptyList(),
-    favouriteCodes: Set<String> = emptySet(),
-    buses: List<BusOnMap> = emptyList(),
-    routeGeometry: List<List<MapPoint>> = emptyList(),
-    routeColor: Int? = null,
-    selectedStopCode: String? = null,
-    alwaysFullStopIcons: Boolean = false,
-    clusteringEnabled: Boolean = true,
-    appColorTheme: AppColorTheme = AppColorTheme.TRAVELWEST,
-    userLocation: UserLocation? = null,
-    center: GeoPoint = GeoPoint(AppConstants.DEFAULT_LAT, AppConstants.DEFAULT_LON),
-    zoom: Double = AppConstants.DEFAULT_ZOOM,
-    recenterToken: Int = 0,
-    followUser: Boolean = false,
-    onBoundsChanged: (Double, Double, Double, Double) -> Unit = { _, _, _, _ -> },
-    onStopClick: (String) -> Unit = {},
-    onClusterClick: (List<StopPointEntity>) -> Unit = {},
-    onBusClick: (BusOnMap) -> Unit = {},
-    onUserPan: (GeoPoint, Double) -> Unit = { _, _ -> },
-    onCameraChanged: (GeoPoint, Double) -> Unit = { _, _ -> },
+    data: MapData = MapData(),
+    options: MapViewOptions = MapViewOptions(),
+    callbacksConfig: MapInteractionCallbacks = MapInteractionCallbacks(),
 ) {
+    val stops = data.stops
+    val favouriteCodes = data.favouriteCodes
+    val buses = data.buses
+    val routeGeometry = data.routeGeometry
+    val routeColor = data.routeColor
+    val selectedStopCode = data.selectedStopCode
+    val alwaysFullStopIcons = options.alwaysFullStopIcons
+    val clusteringEnabled = options.clusteringEnabled
+    val appColorTheme = options.appColorTheme
+    val userLocation = options.userLocation
+    val center = options.center
+    val zoom = options.zoom
+    val recenterToken = options.recenterToken
+    val followUser = options.followUser
+    val onBoundsChanged = callbacksConfig.onBoundsChanged
+    val onStopClick = callbacksConfig.onStopClick
+    val onClusterClick = callbacksConfig.onClusterClick
+    val onBusClick = callbacksConfig.onBusClick
+    val onUserPan = callbacksConfig.onUserPan
+    val onCameraChanged = callbacksConfig.onCameraChanged
     val currentBounds by rememberUpdatedState(onBoundsChanged)
     val currentStopClick by rememberUpdatedState(onStopClick)
     val currentClusterClick by rememberUpdatedState(onClusterClick)
@@ -135,6 +167,17 @@ fun OsmMapView(
                 clipChildren = true
                 clipToPadding = true
                 setMultiTouchControls(true)
+                setMinZoomLevel(AppConstants.MIN_MAP_ZOOM)
+                setMaxZoomLevel(AppConstants.MAX_MAP_ZOOM)
+                // Horizontal wrapping is fine, but repeating tiles past the poles
+                // is not. Stop panning at the tile source's latitude edge so you
+                // still see the Arctic/Antarctic without scrolling off the map.
+                setVerticalMapRepetitionEnabled(false)
+                setScrollableAreaLimitLatitude(
+                    MapView.getTileSystem().maxLatitude,
+                    MapView.getTileSystem().minLatitude,
+                    0,
+                )
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                 setOnTouchListener { _, event ->
                     // A physical touch means the user has taken control of the camera.
@@ -147,7 +190,9 @@ fun OsmMapView(
                     }
                     false
                 }
-                controller.setZoom(zoom)
+                controller.setZoom(
+                    zoom.coerceIn(AppConstants.MIN_MAP_ZOOM, AppConstants.MAX_MAP_ZOOM),
+                )
                 controller.setCenter(center)
                 addMapListener(
                     object : MapListener {
@@ -348,7 +393,7 @@ private fun clusterIcon(
         if (hasFavourite) {
             android.graphics.Color.parseColor("#F9A825")
         } else {
-            android.graphics.Color.parseColor("#1565C0")
+            BrandColors.PRIMARY.toInt()
         }
     canvas.drawCircle(size / 2f, size / 2f, radius, paint)
     paint.style = Paint.Style.STROKE
@@ -614,7 +659,7 @@ private class MarkerRenderer(
             inputs.routeGeometry.filter { it.size > 1 }.map { segment ->
                 Polyline(mapView).apply {
                     outlinePaint.color =
-                        inputs.routeColor ?: android.graphics.Color.parseColor("#1565C0")
+                        inputs.routeColor ?: BrandColors.PRIMARY.toInt()
                     outlinePaint.strokeWidth = 5f
                     setPoints(segment.map { GeoPoint(it.latitude, it.longitude) })
                     // Tapping the line should not open an empty info window.

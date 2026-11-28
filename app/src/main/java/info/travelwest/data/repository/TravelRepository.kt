@@ -49,9 +49,9 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.zip.GZIPInputStream
-import kotlin.math.abs
 import kotlin.math.cos
 
+/** Separates a real update from a download the user must confirm. */
 enum class NaptanSyncResult { UPDATED, UNCHANGED, NEEDS_CONFIRMATION }
 
 /** Coordinates network feeds, the local cache, and user preferences. */
@@ -67,6 +67,22 @@ class TravelRepository(
     private val stopDao: StopDao get() = database.stopDao()
     private val favouriteDao: FavouriteDao get() = database.favouriteDao()
     private val importMutex = Mutex()
+
+    private data class TimedCache<T>(
+        val value: T,
+        val at: Long,
+    )
+
+    private val routeCache = mutableMapOf<String, TimedCache<RouteData>>()
+    private val timetableCache = mutableMapOf<String, TimedCache<List<info.travelwest.data.model.TimetableEntryDto>>>()
+    private val missingStopCache = mutableMapOf<String, StopPointEntity>()
+    private val recentArrivals = mutableMapOf<String, TimedCache<StopArrivals>>()
+    private val arrivalLocks = mutableMapOf<String, Mutex>()
+    private var lastTimetableStop: String? = null
+
+    /** Serialises app polling, manual taps and the widget worker for the same stop. */
+    private fun arrivalLock(stopCode: String): Mutex =
+        synchronized(arrivalLocks) { arrivalLocks.getOrPut(stopCode) { Mutex() } }
 
     val favourites: Flow<List<FavouriteStopEntity>> = favouriteDao.all()
     val lastNaptanSyncEpoch: Flow<Long?> = appPreferences.lastNaptanSyncEpoch
@@ -166,6 +182,7 @@ class TravelRepository(
         appPreferences.setNaptanState(hash, true, System.currentTimeMillis())
     }
 
+    /** Single-stop lookup for the detail screen and widget config. */
     suspend fun stop(code: String): StopPointEntity? = withContext(Dispatchers.IO) { stopDao.get(code) }
 
     /**
@@ -227,11 +244,13 @@ class TravelRepository(
             }
         }
 
+    /** Name/code search; natural ordering keeps results stable while typing. */
     suspend fun searchStops(query: String): List<StopPointEntity> =
         withContext(Dispatchers.IO) {
             stopDao.search(query.trim())
         }
 
+    /** Resolves codes to stops in the persisted favourite order. */
     suspend fun favouriteStops(): List<StopPointEntity> =
         withContext(Dispatchers.IO) {
             val codes = favouriteDao.allOnce().map { it.atcoCode }
@@ -241,6 +260,7 @@ class TravelRepository(
             codes.mapNotNull { byCode[it] }
         }
 
+    /** Returns the new state so callers need not reload the list. */
     suspend fun toggleFavourite(code: String): Boolean =
         withContext(Dispatchers.IO) {
             if (favouriteDao.isFavourite(code)) {
@@ -252,60 +272,74 @@ class TravelRepository(
             }
         }
 
+    /** Persists drag order immediately so it survives a restart. */
     suspend fun reorderFavourites(orderedCodes: List<String>) =
         withContext(Dispatchers.IO) {
             orderedCodes.forEachIndexed { index, code -> favouriteDao.setOrder(code, index) }
         }
 
-    /** Fetches RTI for one stop, caches it, and returns a UI-ready board. */
-    suspend fun refreshArrivals(stopCode: String): Result<StopArrivals> =
-        runCatching {
-            val envelope =
-                service.getRti(stopCode).let { response ->
-                    response[stopCode] ?: response.values.firstOrNull()
+    /**
+     * Fetches RTI for one stop, caches it, and returns a UI-ready board. A recent result is
+     * reused for near-simultaneous callers (app polling and the widget worker); explicit
+     * refreshes pass [force] to always hit the feed.
+     */
+    suspend fun refreshArrivals(
+        stopCode: String,
+        force: Boolean = false,
+    ): Result<StopArrivals> =
+        arrivalLock(stopCode).withLock {
+            runCatching {
+                val now = System.currentTimeMillis()
+                val recent = recentArrivals[stopCode]
+                if (!force && recent != null && now - recent.at < AppConstants.RTI_DEDUPE_WINDOW_MS) {
+                    return@runCatching recent.value
                 }
-            val items = envelope?.rti.orEmpty()
-            val now = System.currentTimeMillis()
-            val entities =
-                items.map { item ->
-                    ArrivalEntity(
-                        stopCode = stopCode,
-                        lineName = item.lineName?.trim().orEmpty(),
-                        headsign = item.headsign?.trim().orEmpty(),
-                        scheduledEpochMs = parseFirstIsoTime(item.scheduledArrival, item.scheduledDeparture),
-                        expectedEpochMs = parseFirstIsoTime(item.expectedArrival, item.expectedDeparture),
-                        vehicleId = item.vehicleID?.trim()?.takeIf { it.isNotEmpty() },
-                        fetchedAt = now,
-                        terminatesHere =
-                            item.scheduledDeparture.isNullOrBlank() &&
-                                !item.scheduledArrival.isNullOrBlank(),
-                        stopName = item.stopName?.trim().orEmpty(),
-                    )
-                }
-            val finalEntities =
-                withContext(Dispatchers.IO) {
-                    val dao = database.arrivalDao()
-                    val merged = mergeArrivalsAfterRefresh(dao.forStopOnce(stopCode), entities, now)
-                    dao.clearStop(stopCode)
-                    dao.insertAll(merged)
-                    envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() }?.let { notice ->
-                        dao.insertNotice(StopNoticeEntity(stopCode, notice, now))
+                val envelope =
+                    service.getRti(stopCode).let { response ->
+                        response[stopCode] ?: response.values.firstOrNull()
                     }
-                    merged
-                }
-            val stopName =
-                withContext(Dispatchers.IO) { stopDao.get(stopCode)?.commonName }
-                    ?: items.firstOrNull()?.stopName?.takeIf { it.isNotBlank() }
-                    ?: stopCode
-            // Live board only. Callers compute "last live bus" from this, so including
-            // timetable rows here would filter the whole timetable away on the next refresh.
-            // Timetable rows are added by cachedBoard() when the board is actually displayed.
-            StopArrivals(
-                stopName,
-                envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() },
-                finalEntities.map { it.toInfo(now) },
-                now,
-            )
+                val items = envelope?.rti.orEmpty()
+                val entities =
+                    items.map { item ->
+                        ArrivalEntity(
+                            stopCode = stopCode,
+                            lineName = item.lineName?.trim().orEmpty(),
+                            headsign = item.headsign?.trim().orEmpty(),
+                            scheduledEpochMs = parseFirstIsoTime(item.scheduledArrival, item.scheduledDeparture),
+                            expectedEpochMs = parseFirstIsoTime(item.expectedArrival, item.expectedDeparture),
+                            vehicleId = item.vehicleID?.trim()?.takeIf { it.isNotEmpty() },
+                            fetchedAt = now,
+                            terminatesHere =
+                                item.scheduledDeparture.isNullOrBlank() &&
+                                    !item.scheduledArrival.isNullOrBlank(),
+                            stopName = item.stopName?.trim().orEmpty(),
+                        )
+                    }
+                val finalEntities =
+                    withContext(Dispatchers.IO) {
+                        val dao = database.arrivalDao()
+                        val merged = mergeArrivalsAfterRefresh(dao.forStopOnce(stopCode), entities, now)
+                        dao.clearStop(stopCode)
+                        dao.insertAll(merged)
+                        envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() }?.let { notice ->
+                            dao.insertNotice(StopNoticeEntity(stopCode, notice, now))
+                        }
+                        merged
+                    }
+                val stopName =
+                    withContext(Dispatchers.IO) { stopDao.get(stopCode)?.commonName }
+                        ?: items.firstOrNull()?.stopName?.takeIf { it.isNotBlank() }
+                        ?: stopCode
+                // Live board only. Callers compute "last live bus" from this, so including
+                // timetable rows here would filter the whole timetable away on the next refresh.
+                // Timetable rows are added by cachedBoard() when the board is actually displayed.
+                StopArrivals(
+                    stopName,
+                    envelope?.lineNotice?.trim()?.takeIf { it.isNotEmpty() },
+                    finalEntities.map { it.toInfo(now) },
+                    now,
+                ).also { recentArrivals[stopCode] = TimedCache(it, now) }
+            }
         }
 
     /**
@@ -405,7 +439,6 @@ class TravelRepository(
                         // The Retrofit parameter is pre-encoded, so escape each feed-supplied ID
                         // to prevent it from injecting extra query parameters.
                         vehicles = ids.joinToString(",") { Uri.encode(it) },
-                        stopsAtcoCodes = "",
                         multipleDirections = 0,
                     )
                 }.getOrNull().orEmpty().flatMap { (lineKey, vehicles) ->
@@ -435,6 +468,10 @@ class TravelRepository(
      */
     suspend fun getRouteData(stopCode: String): RouteData =
         withContext(Dispatchers.IO) {
+            val cached = routeCache[stopCode]
+            if (cached != null && System.currentTimeMillis() - cached.at < AppConstants.ROUTE_CACHE_TTL_MS) {
+                return@withContext cached.value
+            }
             val stopService =
                 runCatching<info.travelwest.data.model.StopServiceDto?> {
                     routeApi.getStopServices(stopCode).stops.firstOrNull()
@@ -464,7 +501,7 @@ class TravelRepository(
                         }
                     }.awaitAll().filterNotNull()
                 }
-            RouteData(routes)
+            RouteData(routes).also { routeCache[stopCode] = TimedCache(it, System.currentTimeMillis()) }
         }
 
     private suspend fun buildRouteInfo(
@@ -541,16 +578,22 @@ class TravelRepository(
         return rest
     }
 
-    private suspend fun fetchMissingStops(missing: List<String>): List<StopPointEntity> =
-        coroutineScope {
-            missing.map { code ->
-                async {
-                    runCatching { routeApi.getStop(code).stops.firstOrNull() }
-                        .getOrNull()
-                        ?.toEntityOrNull()
-                }
-            }.awaitAll().filterNotNull()
+    /** Static stop metadata, so a failed lookup is the only thing worth retrying. */
+    private suspend fun fetchMissingStops(missing: List<String>): List<StopPointEntity> {
+        val toFetch = missing.filterNot { missingStopCache.containsKey(it) }
+        if (toFetch.isNotEmpty()) {
+            coroutineScope {
+                toFetch.map { code ->
+                    async {
+                        runCatching { routeApi.getStop(code).stops.firstOrNull() }
+                            .getOrNull()
+                            ?.toEntityOrNull()
+                    }
+                }.awaitAll().filterNotNull().forEach { missingStopCache[it.atcoCode] = it }
+            }
         }
+        return missing.mapNotNull { missingStopCache[it] }
+    }
 
     private fun StopServiceDto.toEntityOrNull(): StopPointEntity? {
         val lat = lat?.toDoubleOrNull()
@@ -570,16 +613,13 @@ class TravelRepository(
         }
     }
 
-    private var cachedTimetableEntries: List<info.travelwest.data.model.TimetableEntryDto> = emptyList()
-    private var cachedTimetableStop: String? = null
-
     /**
      * Picks the first date from [from] (inclusive) that has at least one timetabled
      * departure, using the timetable response already cached by [getTimetabledArrivals].
      * Falls back to [from] if nothing is scheduled in the next week.
      */
     fun nextTimetableDate(from: LocalDate): LocalDate {
-        val entries = cachedTimetableEntries
+        val entries = timetableCache[lastTimetableStop]?.value.orEmpty()
         if (entries.isEmpty()) return from
         return (0..7)
             .map { from.plusDays(it.toLong()) }
@@ -622,8 +662,7 @@ class TravelRepository(
         arrivals: List<ArrivalInfo>,
     ) = withContext(Dispatchers.IO) {
         val dao = database.timetabledArrivalDao()
-        dao.clearStop(stopCode)
-        dao.insertAll(
+        val rows =
             arrivals.mapNotNull { arrival ->
                 val scheduled = arrival.scheduledEpochMs ?: return@mapNotNull null
                 TimetabledArrivalEntity(
@@ -632,8 +671,11 @@ class TravelRepository(
                     scheduledEpochMs = scheduled,
                     headsign = arrival.headsign,
                 )
-            },
-        )
+            }
+        // Countdowns change every minute; the underlying schedule usually does not.
+        if (dao.forStop(stopCode) == rows) return@withContext
+        dao.clearStop(stopCode)
+        dao.insertAll(rows)
     }
 
     suspend fun getTimetabledArrivals(
@@ -643,15 +685,16 @@ class TravelRepository(
         now: Long = System.currentTimeMillis(),
     ): List<ArrivalInfo> =
         withContext(Dispatchers.IO) {
+            val cached = timetableCache[stopCode]
             val entries =
-                if (cachedTimetableStop == stopCode) {
-                    cachedTimetableEntries
+                if (cached != null && System.currentTimeMillis() - cached.at < AppConstants.TIMETABLE_CACHE_TTL_MS) {
+                    cached.value
                 } else {
                     runCatching { timetableApi.getStopTimetable(stopCode) }.getOrDefault(emptyList()).also {
-                        cachedTimetableStop = stopCode
-                        cachedTimetableEntries = it
+                        timetableCache[stopCode] = TimedCache(it, System.currentTimeMillis())
                     }
                 }
+            lastTimetableStop = stopCode
             if (entries.isEmpty()) return@withContext emptyList()
             val dayName = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
             val zone = ZoneId.systemDefault()
@@ -682,135 +725,3 @@ class TravelRepository(
                 .sortedBy { it.scheduledEpochMs }
         }
 }
-
-/** Great-circle distance in km, used to verify that a route's endpoints really loop back. */
-internal fun distanceKm(
-    lat1: Double,
-    lon1: Double,
-    lat2: Double,
-    lon2: Double,
-): Double {
-    val radius = 6371.0
-    val dLat = Math.toRadians(lat2 - lat1)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
-            Math.sin(dLon / 2) * Math.sin(dLon / 2)
-    return 2 * radius * Math.asin(Math.sqrt(a))
-}
-
-/** Appends timetabled departures after the last live prediction, avoiding duplicates. */
-internal fun mergeTimetabledArrivals(
-    live: List<ArrivalInfo>,
-    timetabled: List<ArrivalInfo>,
-): List<ArrivalInfo> {
-    val lastLive = live.mapNotNull { it.countdownTargetEpochMs }.maxOrNull()
-    val extras =
-        timetabled.filter { candidate ->
-            val scheduled = candidate.scheduledEpochMs ?: return@filter false
-            (lastLive == null || scheduled > lastLive) &&
-                live.none { arrival ->
-                    arrival.lineName == candidate.lineName &&
-                        arrival.scheduledEpochMs != null &&
-                        abs(arrival.scheduledEpochMs - scheduled) < AppConstants.ARRIVAL_DEDUPE_WINDOW_MS
-                }
-        }
-    return (live + extras).sortedBy { it.countdownTargetEpochMs ?: Long.MAX_VALUE }
-}
-
-/** Initial compass bearing from one coordinate to another, in degrees clockwise from north. */
-internal fun bearingDegrees(
-    lat1: Double,
-    lon1: Double,
-    lat2: Double,
-    lon2: Double,
-): Double {
-    val phi1 = Math.toRadians(lat1)
-    val phi2 = Math.toRadians(lat2)
-    val deltaLambda = Math.toRadians(lon2 - lon1)
-    val y = Math.sin(deltaLambda) * Math.cos(phi2)
-    val x =
-        Math.cos(phi1) * Math.sin(phi2) -
-            Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLambda)
-    return (Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0
-}
-
-/** Identity used to spot an arrival that has vanished between refreshes. */
-internal fun arrivalKey(entity: info.travelwest.data.model.ArrivalEntity): String =
-    listOf(
-        entity.lineName,
-        entity.stopName.ifBlank { entity.stopCode },
-        entity.scheduledEpochMs?.toString().orEmpty(),
-    ).joinToString("|")
-
-/**
- * Carries forward arrivals that disappeared from the feed so they can be shown as
- * cancelled. They persist across refreshes until the service reappears or its
- * scheduled time has passed.
- */
-internal fun mergeArrivalsAfterRefresh(
-    previous: List<info.travelwest.data.model.ArrivalEntity>,
-    current: List<info.travelwest.data.model.ArrivalEntity>,
-    now: Long,
-): List<info.travelwest.data.model.ArrivalEntity> {
-    val currentKeys = current.map(::arrivalKey).toSet()
-    val carried =
-        previous
-            .filterNot { arrivalKey(it) in currentKeys }
-            .filter { it.scheduledEpochMs != null && it.scheduledEpochMs > now }
-            .map { it.copy(cancelled = true, fetchedAt = now) }
-
-    val merged = LinkedHashMap<String, info.travelwest.data.model.ArrivalEntity>()
-    (carried + current).forEach { merged[arrivalKey(it)] = it }
-    return merged.values.toList()
-}
-
-/**
- * Keeps every favourite and fills the remaining marker slots with a stable,
- * pseudo-random selection of the other visible stops. Sorting by the deterministic
- * AtcoCode hash means the same viewport always produces the same sample.
- */
-internal fun sampleVisibleStops(
-    visibleFavourites: List<StopPointEntity>,
-    candidates: List<StopPointEntity>,
-    favouriteCodes: Set<String>,
-    limit: Int,
-): List<StopPointEntity> {
-    val remaining = (limit - visibleFavourites.size).coerceAtLeast(0)
-    if (remaining == 0) return visibleFavourites
-    val sampled =
-        candidates.asSequence()
-            .filterNot { it.atcoCode in favouriteCodes }
-            .sortedBy { it.atcoCode.hashCode() }
-            .take(remaining)
-            .toList()
-    return visibleFavourites + sampled
-}
-
-/** Stop metadata uses "in"/"out" while the service API uses "inbound"/"outbound". */
-private fun normalizeDirection(value: String): String =
-    when (value.trim().lowercase()) {
-        "in" -> "inbound"
-        "out" -> "outbound"
-        else -> value.trim().lowercase()
-    }
-
-/** Guards against a corrupted or malicious feed expanding without bound. */
-private fun copyWithLimit(
-    input: java.io.InputStream,
-    output: java.io.OutputStream,
-    maxBytes: Long = AppConstants.MAX_FEED_BYTES,
-) {
-    val buffer = ByteArray(16 * 1024)
-    var total = 0L
-    while (true) {
-        val read = input.read(buffer)
-        if (read < 0) break
-        total += read
-        if (total > maxBytes) error("Feed exceeded the $maxBytes byte safety limit")
-        output.write(buffer, 0, read)
-    }
-}
-
-private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }

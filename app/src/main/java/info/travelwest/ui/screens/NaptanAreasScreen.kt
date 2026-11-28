@@ -30,6 +30,7 @@ import info.travelwest.data.model.AtcoAreas
 import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.util.naturalCompare
 
+/** Selected regions determine the next NaPTAN download size. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NaptanAreasScreen(
