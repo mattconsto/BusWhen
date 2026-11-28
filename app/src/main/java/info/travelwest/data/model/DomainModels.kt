@@ -122,16 +122,19 @@ fun vehiclesByLine(arrivals: List<ArrivalInfo>): Map<String, List<String>> =
         .mapValues { entry -> entry.value.distinct() }
 
 /**
- * Latest timestamp among live predictions only. Timetable rows must never count:
- * doing so filters the timetable past itself and makes rows alternate on each refresh.
+ * Latest live prediction per line. A route with no live bus must not be hidden by
+ * another route's prediction, so the cutoff is kept per line rather than per stop.
  */
-fun latestLiveEpoch(arrivals: List<ArrivalInfo>): Long? =
+fun latestLiveEpochByLine(arrivals: List<ArrivalInfo>): Map<String, Long> =
     arrivals
         .filterNot { it.isTimetabled }
         .mapNotNull { arrival ->
-            listOfNotNull(arrival.scheduledEpochMs, arrival.expectedEpochMs).maxOrNull()
+            listOfNotNull(arrival.scheduledEpochMs, arrival.expectedEpochMs)
+                .maxOrNull()
+                ?.let { arrival.lineName to it }
         }
-        .maxOrNull()
+        .groupBy({ it.first }, { it.second })
+        .mapValues { entry -> entry.value.maxOf { it } }
 
 /** Cached snapshot of one stop; [fetchedAt] lets callers label stale boards. */
 data class StopArrivals(

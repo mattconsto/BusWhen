@@ -23,15 +23,23 @@ internal fun distanceKm(
     return 2 * radius * Math.asin(Math.sqrt(a))
 }
 
-/** Appends timetabled departures after the last live prediction, avoiding duplicates. */
+/** Appends timetabled departures after the last live prediction of their own line. */
 internal fun mergeTimetabledArrivals(
     live: List<ArrivalInfo>,
     timetabled: List<ArrivalInfo>,
 ): List<ArrivalInfo> {
-    val lastLive = live.mapNotNull { it.countdownTargetEpochMs }.maxOrNull()
+    val lastLiveByLine =
+        live
+            .filterNot { it.isTimetabled }
+            .mapNotNull { arrival ->
+                arrival.countdownTargetEpochMs?.let { arrival.lineName to it }
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { entry -> entry.value.maxOf { it } }
     val extras =
         timetabled.filter { candidate ->
             val scheduled = candidate.scheduledEpochMs ?: return@filter false
+            val lastLive = lastLiveByLine[candidate.lineName]
             (lastLive == null || scheduled > lastLive) &&
                 live.none { arrival ->
                     arrival.lineName == candidate.lineName &&

@@ -23,6 +23,18 @@ class TimetabledMergeTest {
     )
 
     @Test
+    fun aRouteWithoutLiveBusesKeepsItsTimetabledRows() {
+        val live = listOf(arrival("1", 100_000L), arrival("1", 200_000L))
+        val timetabled =
+            listOf(
+                arrival("1", 150_000L, true),
+                arrival("2", 180_000L, true),
+            )
+        val merged = mergeTimetabledArrivals(live, timetabled)
+        assertEquals(listOf(100_000L, 180_000L, 200_000L), merged.map { it.scheduledEpochMs })
+    }
+
+    @Test
     fun timetabledRowsFollowTheLastLiveBus() {
         val live = listOf(arrival("1", 100_000L), arrival("1", 200_000L))
         val timetabled =

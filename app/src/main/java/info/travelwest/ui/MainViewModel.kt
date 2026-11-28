@@ -12,7 +12,7 @@ import info.travelwest.data.model.BusOnMap
 import info.travelwest.data.model.RouteData
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
-import info.travelwest.data.model.latestLiveEpoch
+import info.travelwest.data.model.latestLiveEpochByLine
 import info.travelwest.data.model.vehiclesByLine
 import info.travelwest.data.model.withTimetableDestination
 import info.travelwest.data.repository.AppGraph
@@ -47,7 +47,7 @@ data class MainUiState(
     val routeData: RouteData? = null,
     val timetabledArrivals: List<ArrivalInfo> = emptyList(),
     val timetableDate: java.time.LocalDate = java.time.LocalDate.now(),
-    val lastLiveArrivalEpoch: Long? = null,
+    val lastLiveEpochByLine: Map<String, Long> = emptyMap(),
     val favouriteCodes: Set<String> = emptySet(),
     val favouriteStops: List<StopPointEntity> = emptyList(),
     val stopLines: Map<String, List<String>> = emptyMap(),
@@ -289,7 +289,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     error = null,
                     timetableDate = java.time.LocalDate.now(),
                     timetabledArrivals = emptyList(),
-                    lastLiveArrivalEpoch = null,
+                    lastLiveEpochByLine = emptyMap(),
                 )
             }
             runCatching { repository.cachedBoard(stopCode) }
@@ -324,28 +324,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Routes arrive after the first timetable load; persist the destination-backed
                 // headsigns now so the widget picks them up too.
                 val state = _uiState.value
-                loadTimetable(stopCode, state.timetableDate, state.lastLiveArrivalEpoch)
+                loadTimetable(stopCode, state.timetableDate, state.lastLiveEpochByLine)
             }
         }
 
-    /** Loads the whole selected day's timetable after the last live prediction for today. */
+    /** Loads the selected day's timetable after each line's last live prediction. */
     private suspend fun loadTimetable(
         stopCode: String,
         date: java.time.LocalDate,
-        afterEpoch: Long?,
+        afterByLine: Map<String, Long>,
     ): List<ArrivalInfo> {
-        // For today, never show departures that have already left — even if live data
-        // has no prediction (which would otherwise leave afterEpoch null).
+        // For today, no route may show departures that have already left, even when
+        // that route has no live prediction at all.
+        val now = System.currentTimeMillis()
+        val isToday = date == java.time.LocalDate.now()
         val effectiveAfter =
-            if (date == java.time.LocalDate.now()) {
-                maxOf(afterEpoch ?: 0L, System.currentTimeMillis())
+            if (isToday) {
+                afterByLine.mapValues { (_, epoch) -> maxOf(epoch, now) }
             } else {
-                afterEpoch
+                emptyMap()
             }
         val timetabled =
             runCatching {
                 repository.getTimetabledArrivals(stopCode, date, effectiveAfter)
             }.getOrDefault(emptyList())
+                .let { rows ->
+                    if (isToday) rows.filter { (it.scheduledEpochMs ?: 0L) >= now } else rows
+                }
         val routes = _uiState.value.routeData?.routes.orEmpty()
         val enriched = timetabled.map { it.withTimetableDestination(routes, stopCode) }
         if (currentStopCode == stopCode && _uiState.value.timetableDate == date) {
@@ -360,8 +365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val stopCode = currentStopCode ?: return@launch
             timetableDateManuallySet = true
             _uiState.update { it.copy(timetableDate = date) }
-            val after = if (date == java.time.LocalDate.now()) _uiState.value.lastLiveArrivalEpoch else null
-            loadTimetable(stopCode, date, after)
+            loadTimetable(stopCode, date, _uiState.value.lastLiveEpochByLine)
             // Changing the date never needs a fresh RTI fetch; countdowns come from cache.
             val cached =
                 runCatching { repository.cachedBoard(stopCode) }
@@ -448,12 +452,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = repository.refreshArrivals(stopCode, force = force)
             result.onSuccess { rawBoard ->
                 if (currentStopCode != stopCode) return@onSuccess
-                val lastLive = latestLiveEpoch(rawBoard.arrivals)
+                val lastLiveByLine = latestLiveEpochByLine(rawBoard.arrivals)
                 val today = java.time.LocalDate.now()
                 val date = _uiState.value.timetableDate
                 // A past date must show its whole published day, not be filtered by today's
                 // last live prediction. Only "today" uses that cutoff.
-                loadTimetable(stopCode, date, if (date == today) lastLive else null)
+                loadTimetable(stopCode, date, lastLiveByLine)
                 // Advance only when the published timetable has no service at all today, and
                 // never override a date the user picked. Just-gone-midnight always has a
                 // service (e.g. 00:09), so it stays on today instead of duplicating it 24h later.
@@ -463,7 +467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val next = repository.nextTimetableDate(date.plusDays(1))
                     if (currentStopCode == stopCode) {
                         _uiState.update { it.copy(timetableDate = next) }
-                        loadTimetable(stopCode, next, null)
+                        loadTimetable(stopCode, next, emptyMap())
                     }
                 }
                 // Re-read cache so the board includes the timetable we just persisted.
@@ -473,7 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         board = board,
                         isLoadingBoard = false,
                         error = null,
-                        lastLiveArrivalEpoch = lastLive,
+                        lastLiveEpochByLine = lastLiveByLine,
                     )
                 }
                 // Map buses come from the unfiltered RTI board: "show terminating buses"

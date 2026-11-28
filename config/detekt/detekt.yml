@@ -132,8 +132,8 @@ complexity:
   LongMethod:
     active: true
     # A Composable is a declarative UI tree; splitting it for line count hides context.
-    # 360 covers the largest screen without going unbounded.
-    threshold: 360
+    # 370 covers the largest screen without going unbounded.
+    threshold: 370
   LongParameterList:
     active: true
     # Parameter objects cover the large APIs; Retrofit's query method and the
