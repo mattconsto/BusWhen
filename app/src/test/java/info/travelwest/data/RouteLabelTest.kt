@@ -63,6 +63,16 @@ class RouteLabelTest {
     }
 
     @Test
+    fun hiddenRoutesDoNotQualifyVisibleChipLabels() {
+        val visible = route("U3", listOf(stop("s", "Stop"), stop("a", "A")), description = "City")
+        val hidden = route("U3", listOf(stop("s", "Stop")), description = "University of Bath")
+        val group = listOf(visible, hidden)
+        val indices = routeChipIndices(group, "s")
+        val chipRoutes = indices.map { group[it] }
+        assertEquals("U3", routeChipLabel(visible, chipRoutes, "s"))
+    }
+
+    @Test
     fun identicalStopsOnOneLineShareASingleChip() {
         val stops = listOf(stop("s", "Perrymead"), stop("b", "Bus Station"))
         val first = route("SKY", stops)
