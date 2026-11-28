@@ -43,6 +43,7 @@ data class TimetableEntryDto(
     @SerialName("service_code") val serviceCode: String? = null,
     @SerialName("schedule_type") val scheduleType: String? = null,
     @SerialName("days_of_operation") val daysOfOperation: List<String> = emptyList(),
+    @SerialName("excluded_service_dates") val excludedServiceDates: Map<String, List<String>> = emptyMap(),
     val arrivals: List<String?> = emptyList(),
 )
 

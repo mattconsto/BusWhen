@@ -3,6 +3,8 @@ package info.travelwest.data
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.ArrivalInfo
 import info.travelwest.data.model.latestLiveEpochByLine
+import info.travelwest.data.model.liveServiceDates
+import info.travelwest.data.model.occursOn
 import info.travelwest.data.model.toInfo
 import info.travelwest.data.model.withNow
 import org.junit.Assert.assertEquals
@@ -155,6 +157,55 @@ class DomainModelsTest {
         val info = entity.toInfo(now)
         assertTrue(info.isDue)
         assertEquals(0, info.countdownMinutes)
+    }
+
+    @Test
+    fun arrivalsAreShownOnTheDateOfTheirActualTime() {
+        val zone = java.time.ZoneId.of("Europe/London")
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val afterMidnight = today.plusDays(1).atTime(0, 9).atZone(zone).toInstant().toEpochMilli()
+        val arrival =
+            ArrivalInfo(
+                lineName = "U3",
+                headsign = "",
+                scheduledEpochMs = afterMidnight,
+                expectedEpochMs = null,
+                vehicleId = "V",
+                isLate = false,
+                isDue = false,
+                countdownMinutes = 0,
+            )
+        assertEquals(false, arrival.occursOn(today))
+        assertEquals(true, arrival.occursOn(today.plusDays(1)))
+    }
+
+    @Test
+    fun liveDatesAttributeJustAfterMidnightToTheRightDay() {
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val justAfterMidnight = today.atTime(0, 9).atZone(zone).toInstant().toEpochMilli()
+        val lateTonight = today.minusDays(1).atTime(23, 50).atZone(zone).toInstant().toEpochMilli()
+
+        fun arrival(
+            epoch: Long,
+            timetabled: Boolean = false,
+        ) = ArrivalInfo(
+            lineName = "1",
+            headsign = "",
+            scheduledEpochMs = epoch,
+            expectedEpochMs = null,
+            vehicleId = null,
+            isLate = false,
+            isDue = false,
+            countdownMinutes = 0,
+            isTimetabled = timetabled,
+        )
+        assertEquals(
+            setOf(today, today.minusDays(1)),
+            liveServiceDates(
+                listOf(arrival(justAfterMidnight), arrival(lateTonight), arrival(justAfterMidnight, true)),
+            ),
+        )
     }
 
     @Test

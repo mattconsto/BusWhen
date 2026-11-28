@@ -21,7 +21,7 @@ import java.util.Locale
 
 private val widgetTimeFormat =
     java.time.format.DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT)
-        .withZone(java.time.ZoneId.systemDefault())
+        .withZone(info.travelwest.AppConstants.TIMETABLE_ZONE)
 
 private const val WIDGET_PADDING_DP = 10
 private const val WIDGET_ARROW_DP = 24

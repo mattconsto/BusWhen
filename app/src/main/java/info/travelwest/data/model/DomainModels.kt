@@ -3,11 +3,18 @@ package info.travelwest.data.model
 import info.travelwest.AppConstants
 import info.travelwest.ui.util.abbreviatePlaceName
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val arrivalTimeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
-private val widgetTimeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
+private val arrivalTimeFormat =
+    DateTimeFormatter.ofPattern(
+        AppConstants.TIME_FORMAT,
+    ).withZone(AppConstants.TIMETABLE_ZONE)
+private val widgetTimeFormat =
+    DateTimeFormatter.ofPattern(
+        AppConstants.TIME_FORMAT,
+    ).withZone(AppConstants.TIMETABLE_ZONE)
 
 /** UI-ready arrival with countdown and lateness already resolved against [now]. */
 data class ArrivalInfo(
@@ -135,6 +142,27 @@ fun latestLiveEpochByLine(arrivals: List<ArrivalInfo>): Map<String, Long> =
         }
         .groupBy({ it.first }, { it.second })
         .mapValues { entry -> entry.value.maxOf { it } }
+
+/** Whether this arrival belongs on the board for [date]; unscheduled rows stay on today. */
+fun ArrivalInfo.occursOn(
+    date: LocalDate,
+    zone: ZoneId = AppConstants.TIMETABLE_ZONE,
+): Boolean {
+    val epoch = if (isTimetabled) scheduledEpochMs else countdownTargetEpochMs
+    val arrivalDate = epoch?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+    return arrivalDate?.let { it == date } ?: (date == LocalDate.now())
+}
+
+/** Dates that actually have a live bus, attributed by arrival time so 00:09 lands correctly. */
+fun liveServiceDates(
+    arrivals: List<ArrivalInfo>,
+    zone: ZoneId = AppConstants.TIMETABLE_ZONE,
+): Set<LocalDate> =
+    arrivals
+        .filterNot { it.isTimetabled }
+        .mapNotNull { it.countdownTargetEpochMs }
+        .map { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        .toSet()
 
 /** Cached snapshot of one stop; [fetchedAt] lets callers label stale boards. */
 data class StopArrivals(

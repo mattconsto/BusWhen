@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +58,7 @@ import info.travelwest.data.model.RouteInfo
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.model.withNow
+import info.travelwest.data.repository.DayDirection
 import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.components.ArrivalsBoard
 import info.travelwest.ui.components.ArrivalsBoardActions
@@ -277,6 +280,7 @@ fun StopDetailScreen(
                                 board = state.board?.let { boardWithOperators(it, state.now, routes) },
                                 isLoading = state.isLoadingBoard,
                                 error = state.error,
+                                showTimes = state.timetableDate >= LocalDate.now(),
                             ),
                         actions =
                             ArrivalsBoardActions(
@@ -286,7 +290,8 @@ fun StopDetailScreen(
                                     }
                                 },
                             ),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.weight(1f),
+                        footer = { DayLinksRow(viewModel) },
                     )
                 }
             }
@@ -478,6 +483,32 @@ fun StopDetailScreen(
                     },
                 )
             }
+        }
+    }
+}
+
+/** Links to the nearest days with service, hidden when there is nothing in that direction. */
+@Composable
+private fun DayLinksRow(viewModel: MainViewModel) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val previous = viewModel.adjacentDate(DayDirection.PREVIOUS)
+        val next = viewModel.adjacentDate(DayDirection.NEXT)
+        if (previous != null) {
+            androidx.compose.material3.TextButton(onClick = { viewModel.jumpDays(DayDirection.PREVIOUS) }) {
+                Text("Previous day")
+            }
+        } else {
+            Spacer(Modifier.width(1.dp))
+        }
+        if (next != null) {
+            androidx.compose.material3.TextButton(onClick = { viewModel.jumpDays(DayDirection.NEXT) }) {
+                Text("Next day")
+            }
+        } else {
+            Spacer(Modifier.width(1.dp))
         }
     }
 }

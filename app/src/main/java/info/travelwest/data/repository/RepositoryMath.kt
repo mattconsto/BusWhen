@@ -1,9 +1,14 @@
 package info.travelwest.data.repository
 
 import info.travelwest.AppConstants
+import info.travelwest.data.api.isExcludedServiceDate
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.ArrivalInfo
 import info.travelwest.data.model.StopPointEntity
+import info.travelwest.data.model.TimetableEntryDto
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.abs
 
 /** Great-circle distance in km, used to verify that a route's endpoints really loop back. */
@@ -21,6 +26,29 @@ internal fun distanceKm(
             Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
             Math.sin(dLon / 2) * Math.sin(dLon / 2)
     return 2 * radius * Math.asin(Math.sqrt(a))
+}
+
+/** First date in [direction] with a timetable service or a live bus, within the window. */
+internal fun adjacentServiceDate(
+    from: LocalDate,
+    direction: DayDirection,
+    liveDates: Set<LocalDate>,
+    entries: List<TimetableEntryDto>,
+    maxDays: Int = 31,
+): LocalDate? {
+    val step = if (direction == DayDirection.NEXT) 1 else -1
+    return (1..maxDays)
+        .map { from.plusDays((step * it).toLong()) }
+        .firstOrNull { date -> date in liveDates || entries.hasServiceOn(date) }
+}
+
+private fun List<TimetableEntryDto>.hasServiceOn(date: LocalDate): Boolean {
+    val day = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    return any { entry ->
+        !isExcludedServiceDate(date, entry.excludedServiceDates) &&
+            entry.daysOfOperation.any { it.equals(day, ignoreCase = true) } &&
+            entry.arrivals.any { !it.isNullOrBlank() }
+    }
 }
 
 /** Appends timetabled departures after the last live prediction of their own line. */

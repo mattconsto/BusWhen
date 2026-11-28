@@ -497,6 +497,8 @@ private class MarkerRenderer(
 
     fun render() {
         overlays.removeAll(markersByMap[mapView].orEmpty())
+        // Route lines are added first so buses and stop markers draw above them.
+        addRouteLines()
         val zoomedOut =
             !inputs.alwaysFullStopIcons && mapView.zoomLevelDouble < AppConstants.SIMPLE_STOP_ZOOM
         val clusters =
@@ -516,7 +518,6 @@ private class MarkerRenderer(
             added.add(marker)
         }
         addBusMarkers()
-        addRouteLines()
         markersByMap[mapView] = added
         mapView.invalidate()
     }
