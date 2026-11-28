@@ -441,13 +441,21 @@ fun StopDetailScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    routeChipIndices(routes, stopCode).forEach { index ->
+                    val chipIndices = routeChipIndices(routes, stopCode)
+                    val chipRoutes = chipIndices.map { routes[it] }
+                    chipIndices.forEach { index ->
                         val route = routes[index]
                         FilterChip(
                             selected = index == selectedRouteIndex,
                             onClick = { selectedRouteIndex = index },
                             label = {
-                                Text(routeChipLabel(route, routes.filter { it.lineName == route.lineName }, stopCode))
+                                Text(
+                                    routeChipLabel(
+                                        route,
+                                        chipRoutes.filter { it.lineName == route.lineName },
+                                        stopCode,
+                                    ),
+                                )
                             },
                             modifier = Modifier.padding(end = 8.dp),
                         )

@@ -14,17 +14,19 @@ internal fun routeChipIndices(
     currentStopCode: String,
 ): List<Int> {
     val seen = mutableSetOf<Pair<String, List<String>>>()
-    return routes.indices
-        .filter { index ->
+    val visibleIndices =
+        routes.indices.filter { index ->
             val route = routes[index]
             route.futureStops.isNotEmpty() && seen.add(route.lineName to route.allStopCodes)
         }
+    val visible = visibleIndices.map { routes[it] }
+    return visibleIndices
         .sortedWith { a, b ->
             val aRoute = routes[a]
             val bRoute = routes[b]
             naturalCompare(
-                routeChipLabel(aRoute, routes.filter { it.lineName == aRoute.lineName }, currentStopCode),
-                routeChipLabel(bRoute, routes.filter { it.lineName == bRoute.lineName }, currentStopCode),
+                routeChipLabel(aRoute, visible.filter { it.lineName == aRoute.lineName }, currentStopCode),
+                routeChipLabel(bRoute, visible.filter { it.lineName == bRoute.lineName }, currentStopCode),
             ).takeIf { it != 0 } ?: a.compareTo(b)
         }
 }
