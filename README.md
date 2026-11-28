@@ -1,5 +1,12 @@
 # BusWhen
 
+<p>
+  <img src="screenshots/map.jpg" alt="Map" height="400">
+  <img src="screenshots/stop.jpg" alt="Stop arrivals" height="400">
+  <img src="screenshots/routes.jpg" alt="Routes" height="400">
+  <img src="screenshots/settings.jpg" alt="Settings" height="400">
+</p>
+
 A Kotlin Android app for live bus arrivals and stop maps, with a resizable home-screen widget. Built with Jetpack Compose, osmdroid, Room, DataStore and WorkManager.
 
 ## Features
