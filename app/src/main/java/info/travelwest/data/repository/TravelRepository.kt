@@ -668,7 +668,7 @@ class TravelRepository(
     suspend fun getTimetabledArrivals(
         stopCode: String,
         date: LocalDate = LocalDate.now(),
-        afterEpoch: Long? = null,
+        afterByLine: Map<String, Long> = emptyMap(),
         now: Long = System.currentTimeMillis(),
     ): List<ArrivalInfo> =
         withContext(Dispatchers.IO) {
@@ -691,7 +691,8 @@ class TravelRepository(
                 entry.arrivals.forEach { raw ->
                     val epoch = parseTimetableTime(raw, date, zone) ?: return@forEach
                     if (epoch !in startOfDay until endOfDay) return@forEach
-                    if (afterEpoch != null && epoch <= afterEpoch) return@forEach
+                    val after = afterByLine[line]
+                    if (after != null && epoch <= after) return@forEach
                     result.add(
                         ArrivalEntity(
                             stopCode = stopCode,

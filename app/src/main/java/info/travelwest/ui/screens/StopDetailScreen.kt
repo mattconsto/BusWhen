@@ -19,8 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -34,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -118,8 +119,27 @@ fun StopDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.refreshBoard(force = true) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh arrivals")
+                    IconButton(
+                        modifier = Modifier.padding(start = 4.dp),
+                        onClick = {
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    viewModel.setTimetableDate(LocalDate.of(year, month + 1, day))
+                                },
+                                state.timetableDate.year,
+                                state.timetableDate.monthValue - 1,
+                                state.timetableDate.dayOfMonth,
+                            ).show()
+                        },
+                    ) {
+                        Icon(
+                            painter =
+                                androidx.compose.ui.res.painterResource(
+                                    info.travelwest.R.drawable.ic_calendar_grid,
+                                ),
+                            contentDescription = "Choose date",
+                        )
                     }
                     if (alternatives.isNotEmpty()) {
                         IconButton(
@@ -226,40 +246,50 @@ fun StopDetailScreen(
                     .padding(padding)
                     .onSizeChanged { availableHeight.floatValue = it.height.toFloat() },
         ) {
-            ArrivalsBoard(
-                state =
-                    ArrivalsBoardState(
-                        board = state.board?.let { boardWithOperators(it, state.now, routes) },
-                        isLoading = state.isLoadingBoard,
-                        error = state.error,
-                        timetableLabel =
-                            when (state.timetableDate) {
-                                LocalDate.now() -> "Today"
-                                LocalDate.now().plusDays(1) -> "Tomorrow"
-                                else -> state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM"))
-                            },
-                    ),
-                actions =
-                    ArrivalsBoardActions(
-                        onArrivalClick = { arrival ->
-                            if (arrival.lineName.isNotBlank()) {
-                                selectRouteForLine(arrival.lineName, arrival.headsign)
-                            }
-                        },
-                        onTimetableLabelClick = {
-                            DatePickerDialog(
-                                context,
-                                { _, year, month, day ->
-                                    viewModel.setTimetableDate(LocalDate.of(year, month + 1, day))
-                                },
-                                state.timetableDate.year,
-                                state.timetableDate.monthValue - 1,
-                                state.timetableDate.dayOfMonth,
-                            ).show()
-                        },
-                    ),
+            PullToRefreshBox(
+                isRefreshing = state.isLoadingBoard,
+                onRefresh = { viewModel.refreshBoard(force = true) },
                 modifier = Modifier.weight(currentSplit),
-            )
+            ) {
+                Column {
+                    if (state.timetableDate != LocalDate.now()) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = state.timetableDate.format(DateTimeFormatter.ofPattern("EEE d MMM")),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { viewModel.setTimetableDate(LocalDate.now()) }) {
+                                Icon(Icons.Default.Close, contentDescription = "Back to today")
+                            }
+                        }
+                    }
+                    ArrivalsBoard(
+                        state =
+                            ArrivalsBoardState(
+                                board = state.board?.let { boardWithOperators(it, state.now, routes) },
+                                isLoading = state.isLoadingBoard,
+                                error = state.error,
+                            ),
+                        actions =
+                            ArrivalsBoardActions(
+                                onArrivalClick = { arrival ->
+                                    if (arrival.lineName.isNotBlank()) {
+                                        selectRouteForLine(arrival.lineName, arrival.headsign)
+                                    }
+                                },
+                            ),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
 
             Box(
                 modifier =

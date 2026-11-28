@@ -233,6 +233,12 @@ fun OsmMapView(
                     lastAppliedCenter.value = target
                     // One combined animation avoids two controllers fighting each other.
                     mapView.controller.animateTo(target, AppConstants.LOCATION_ZOOM, AppConstants.MAP_ANIMATION_MS)
+                    // Animation events can finish inside the bounds throttle window, so
+                    // report once at the end to load stops and cluster around the new centre.
+                    mapView.postDelayed({
+                        reportBounds(mapView, callbacks, boundsReport, force = true)
+                        cameraTick.intValue++
+                    }, AppConstants.MAP_ANIMATION_MS.toLong())
                     // Follow mode must not call setCenter while the animation is running.
                     ignoreFollowUntil.longValue = SystemClock.elapsedRealtime() + AppConstants.FOLLOW_SUPPRESS_MS
                 }
@@ -244,6 +250,8 @@ fun OsmMapView(
                             val target = GeoPoint(fix.latitude, fix.longitude)
                             lastAppliedCenter.value = target
                             mapView.controller.setCenter(target)
+                            reportBounds(mapView, callbacks, boundsReport, force = true)
+                            cameraTick.intValue++
                         }
                     }
                 }
@@ -254,6 +262,8 @@ fun OsmMapView(
                     if (lastAppliedCenter.value != center) {
                         lastAppliedCenter.value = center
                         mapView.controller.setCenter(center)
+                        reportBounds(mapView, callbacks, boundsReport, force = true)
+                        cameraTick.intValue++
                     }
                 }
             }

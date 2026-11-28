@@ -2,7 +2,7 @@ package info.travelwest.data
 
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.ArrivalInfo
-import info.travelwest.data.model.latestLiveEpoch
+import info.travelwest.data.model.latestLiveEpochByLine
 import info.travelwest.data.model.toInfo
 import info.travelwest.data.model.withNow
 import org.junit.Assert.assertEquals
@@ -158,12 +158,13 @@ class DomainModelsTest {
     }
 
     @Test
-    fun latestLiveEpochIgnoresTimetableRows() {
+    fun latestLiveEpochByLineIgnoresTimetableRows() {
         fun arrival(
             epoch: Long,
             timetabled: Boolean,
+            line: String = "1",
         ) = ArrivalInfo(
-            lineName = "1",
+            lineName = line,
             headsign = "",
             scheduledEpochMs = epoch,
             expectedEpochMs = null,
@@ -174,8 +175,14 @@ class DomainModelsTest {
             isTimetabled = timetabled,
         )
         assertEquals(
-            1_000L,
-            latestLiveEpoch(listOf(arrival(1_000L, false), arrival(9_000L, true))),
+            mapOf("1" to 1_000L, "2" to 2_000L),
+            latestLiveEpochByLine(
+                listOf(
+                    arrival(1_000L, false),
+                    arrival(9_000L, true),
+                    arrival(2_000L, false, "2"),
+                ),
+            ),
         )
     }
 

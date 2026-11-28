@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -52,13 +52,11 @@ data class ArrivalsBoardState(
     val board: StopArrivals?,
     val isLoading: Boolean,
     val error: String?,
-    val timetableLabel: String? = null,
 )
 
-/** Callbacks for rows and the timetable date label. */
+/** Callbacks for arrival rows. */
 data class ArrivalsBoardActions(
     val onArrivalClick: (ArrivalInfo) -> Unit = {},
-    val onTimetableLabelClick: () -> Unit = {},
 )
 
 /** Rows are ordered by actual arrival time; line notices stay in-app. */
@@ -71,9 +69,7 @@ fun ArrivalsBoard(
     val board = state.board
     val isLoading = state.isLoading
     val error = state.error
-    val timetableLabel = state.timetableLabel
     val onArrivalClick = actions.onArrivalClick
-    val onTimetableLabelClick = actions.onTimetableLabelClick
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
@@ -91,7 +87,12 @@ fun ArrivalsBoard(
             if (isLoading || error != null) {
                 item {
                     if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
                     }
                     error?.let {
                         Text(text = it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
@@ -126,33 +127,7 @@ fun ArrivalsBoard(
             }
 
             board?.arrivals?.let { arrivals ->
-                val firstTimetableIndex = arrivals.indexOfFirst { it.isTimetabled }
-                itemsIndexed(arrivals) { index, arrival ->
-                    if (timetableLabel != null && index == firstTimetableIndex) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onTimetableLabelClick() }
-                                    .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Timetable: $timetableLabel",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                painter =
-                                    androidx.compose.ui.res.painterResource(
-                                        info.travelwest.R.drawable.ic_calendar_grid,
-                                    ),
-                                contentDescription = "Choose date",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
+                items(arrivals) { arrival ->
                     ArrivalRow(arrival, onArrivalClick)
                 }
             }
@@ -294,12 +269,22 @@ private fun ArrivalRow(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = arrival.countdownText,
-                color = rowColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (arrival.isTimetabled) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(info.travelwest.R.drawable.ic_calendar_grid),
+                        contentDescription = "Timetabled",
+                        tint = rowColor,
+                        modifier = Modifier.size(20.dp).padding(end = 2.dp),
+                    )
+                }
+                Text(
+                    text = arrival.countdownText,
+                    color = rowColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                )
+            }
         }
     }
 }
