@@ -8,8 +8,10 @@ import info.travelwest.data.api.RouteApiService
 import info.travelwest.data.api.TimetableApiService
 import info.travelwest.data.api.TravelWestService
 import info.travelwest.data.api.decodePolyline
+import info.travelwest.data.api.isExcludedServiceDate
 import info.travelwest.data.api.parseFirstIsoTime
 import info.travelwest.data.api.parseIsoTime
+import info.travelwest.data.api.timetableEpoch
 import info.travelwest.data.local.AppDatabase
 import info.travelwest.data.local.AppPreferences
 import info.travelwest.data.local.FavouriteDao
@@ -43,7 +45,6 @@ import java.io.FileOutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.zip.GZIPInputStream
@@ -51,6 +52,9 @@ import kotlin.math.cos
 
 /** Separates a real update from a download the user must confirm. */
 enum class NaptanSyncResult { UPDATED, UNCHANGED, NEEDS_CONFIRMATION }
+
+/** Which way the day links move. */
+enum class DayDirection { PREVIOUS, NEXT }
 
 /** Coordinates network feeds, the local cache, and user preferences. */
 class TravelRepository(
@@ -342,9 +346,8 @@ class TravelRepository(
         }
 
     /**
-     * Persisted timetable rows that are still upcoming. With [todayOnly], rows saved for
-     * a future date in the app are excluded from the widget; if there are none left today
-     * the widget simply shows no timetabled rows.
+     * Persisted timetable rows. The app keeps past rows so other dates show their whole
+     * published day; the widget only wants today's rows that have not yet departed.
      */
     private suspend fun upcomingTimetabled(
         stopCode: String,
@@ -352,14 +355,14 @@ class TravelRepository(
         todayOnly: Boolean = false,
     ): List<ArrivalInfo> =
         withContext(Dispatchers.IO) {
-            val zone = java.time.ZoneId.systemDefault()
+            val zone = AppConstants.TIMETABLE_ZONE
             val today = java.time.LocalDate.now()
             val startOfToday = today.atStartOfDay(zone).toInstant().toEpochMilli()
             val endOfToday = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             database.timetabledArrivalDao().forStop(stopCode)
                 .filter { row ->
                     val epoch = row.scheduledEpochMs
-                    if (epoch < now) return@filter false
+                    if (todayOnly && epoch < now) return@filter false
                     !todayOnly || epoch in startOfToday until endOfToday
                 }
                 .map { row ->
@@ -379,6 +382,7 @@ class TravelRepository(
     suspend fun cachedBoard(
         stopCode: String,
         todayOnly: Boolean = false,
+        selectedDate: LocalDate? = null,
     ): StopArrivals =
         withContext(Dispatchers.IO) {
             val dao = database.arrivalDao()
@@ -386,7 +390,14 @@ class TravelRepository(
             val entities = dao.forStopOnce(stopCode)
             val fetchedAt = entities.maxOfOrNull { it.fetchedAt } ?: now
             val timetabled = upcomingTimetabled(stopCode, now, todayOnly)
-            val arrivals = mergeTimetabledArrivals(entities.map { it.toInfo(now) }, timetabled)
+            // Live predictions are only a cutoff for today's board.
+            val live =
+                if (selectedDate == null || selectedDate == LocalDate.now()) {
+                    entities.map { it.toInfo(now) }
+                } else {
+                    emptyList()
+                }
+            val arrivals = mergeTimetabledArrivals(live, timetabled)
             val notice = dao.noticeText(stopCode)
             val name = stopDao.get(stopCode)?.commonName ?: stopCode
             StopArrivals(name, notice, arrivals, fetchedAt)
@@ -614,32 +625,19 @@ class TravelRepository(
             ?: from
     }
 
+    /** Entries from the last timetable fetch, used for day-link lookups. */
+    val timetableEntries: List<info.travelwest.data.model.TimetableEntryDto>
+        get() = lastTimetableEntries
+
     private fun hasServiceOn(
         entries: List<TimetableEntryDto>,
         date: LocalDate,
     ): Boolean {
         val day = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
         return entries.any { entry ->
-            entry.daysOfOperation.any { it.equals(day, ignoreCase = true) } &&
+            !isExcludedServiceDate(date, entry.excludedServiceDates) &&
+                entry.daysOfOperation.any { it.equals(day, ignoreCase = true) } &&
                 entry.arrivals.any { !it.isNullOrBlank() }
-        }
-    }
-
-    private fun parseTimetableTime(
-        raw: String?,
-        date: LocalDate,
-        zone: ZoneId,
-    ): Long? {
-        val parts =
-            raw
-                ?.takeIf { it.length >= 5 }
-                ?.split(':', limit = 2)
-        val hour = parts?.getOrNull(0)?.toIntOrNull()
-        val minute = parts?.getOrNull(1)?.take(2)?.toIntOrNull()
-        return when {
-            hour == null || minute == null -> null
-            hour !in 0..23 || minute !in 0..59 -> null
-            else -> date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
         }
     }
 
@@ -681,15 +679,16 @@ class TravelRepository(
             lastTimetableEntries = entries
             if (entries.isEmpty()) return@withContext emptyList()
             val dayName = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-            val zone = ZoneId.systemDefault()
+            val zone = AppConstants.TIMETABLE_ZONE
             val startOfDay = date.atStartOfDay(zone).toInstant().toEpochMilli()
             val endOfDay = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val result = mutableListOf<ArrivalInfo>()
             entries.forEach { entry ->
+                if (isExcludedServiceDate(date, entry.excludedServiceDates)) return@forEach
                 if (entry.daysOfOperation.none { it.equals(dayName, ignoreCase = true) }) return@forEach
                 val line = entry.service.orEmpty()
                 entry.arrivals.forEach { raw ->
-                    val epoch = parseTimetableTime(raw, date, zone) ?: return@forEach
+                    val epoch = timetableEpoch(raw, date, zone) ?: return@forEach
                     if (epoch !in startOfDay until endOfDay) return@forEach
                     val after = afterByLine[line]
                     if (after != null && epoch <= after) return@forEach

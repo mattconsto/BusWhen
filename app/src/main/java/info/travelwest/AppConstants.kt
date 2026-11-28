@@ -1,5 +1,7 @@
 package info.travelwest
 
+import java.time.ZoneId
+
 /** Brand colours shared by the app theme, the map and the widget. */
 object BrandColors {
     const val PRIMARY: Long = 0xFF1565C0
@@ -9,6 +11,9 @@ object BrandColors {
 
 /** Public endpoints and timing constants for TravelWest Live. */
 object AppConstants {
+    /** Timetables are UK wall-clock times regardless of where the phone is set. */
+    val TIMETABLE_ZONE: ZoneId = ZoneId.of("Europe/London")
+
     const val NAPTAN_URL = "https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=xml&atcoAreaCodes="
 
     fun naptanUrl(areaCodes: List<String>): String = NAPTAN_URL + areaCodes.joinToString(",")

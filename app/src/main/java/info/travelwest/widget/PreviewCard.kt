@@ -54,7 +54,7 @@ internal fun PreviewCard(state: WidgetPreviewState) {
     val timeFormat =
         remember {
             java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                .withZone(java.time.ZoneId.systemDefault())
+                .withZone(info.travelwest.AppConstants.TIMETABLE_ZONE)
         }
 
     Column {

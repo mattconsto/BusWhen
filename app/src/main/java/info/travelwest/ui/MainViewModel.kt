@@ -13,11 +13,15 @@ import info.travelwest.data.model.RouteData
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.model.latestLiveEpochByLine
+import info.travelwest.data.model.liveServiceDates
+import info.travelwest.data.model.occursOn
 import info.travelwest.data.model.vehiclesByLine
 import info.travelwest.data.model.withTimetableDestination
 import info.travelwest.data.repository.AppGraph
+import info.travelwest.data.repository.DayDirection
 import info.travelwest.data.repository.NaptanSyncResult
 import info.travelwest.data.repository.TravelRepository
+import info.travelwest.data.repository.adjacentServiceDate
 import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.widget.TravelWestWidgetUpdater
 import info.travelwest.worker.NaptanSyncWorker
@@ -48,6 +52,7 @@ data class MainUiState(
     val timetabledArrivals: List<ArrivalInfo> = emptyList(),
     val timetableDate: java.time.LocalDate = java.time.LocalDate.now(),
     val lastLiveEpochByLine: Map<String, Long> = emptyMap(),
+    val liveServiceDates: Set<java.time.LocalDate> = emptySet(),
     val favouriteCodes: Set<String> = emptySet(),
     val favouriteStops: List<StopPointEntity> = emptyList(),
     val stopLines: Map<String, List<String>> = emptyMap(),
@@ -290,18 +295,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timetableDate = java.time.LocalDate.now(),
                     timetabledArrivals = emptyList(),
                     lastLiveEpochByLine = emptyMap(),
+                    liveServiceDates = emptySet(),
                 )
             }
-            runCatching { repository.cachedBoard(stopCode) }
+            runCatching { repository.cachedBoard(stopCode, selectedDate = _uiState.value.timetableDate) }
                 .getOrNull()
                 ?.let { cached ->
                     if (currentStopCode == stopCode) {
-                        _uiState.update { it.copy(board = filterBoard(cached)) }
+                        _uiState.update { it.copy(board = filterBoard(cached, _uiState.value.timetableDate)) }
                     }
                 }
-            refreshBoard()
+            val refreshJob = refreshBoard()
             startPolling(stopCode)
-            loadOptionalStopExtras(stopCode)
+            loadOptionalStopExtras(stopCode, refreshJob)
             loadEquivalentStops(stopCode)
         }
 
@@ -314,19 +320,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Route data is optional: failures leave the board and map working normally. */
-    private fun loadOptionalStopExtras(stopCode: String) =
-        viewModelScope.launch {
-            val routes =
-                runCatching { repository.getRouteData(stopCode) }
-                    .getOrDefault(RouteData(emptyList()))
-            if (currentStopCode == stopCode) {
-                _uiState.update { it.copy(routeData = routes) }
-                // Routes arrive after the first timetable load; persist the destination-backed
-                // headsigns now so the widget picks them up too.
-                val state = _uiState.value
-                loadTimetable(stopCode, state.timetableDate, state.lastLiveEpochByLine)
-            }
+    private fun loadOptionalStopExtras(
+        stopCode: String,
+        refreshJob: Job? = null,
+    ) = viewModelScope.launch {
+        // The live refresh sets the per-line cutoffs used by the timetable.
+        refreshJob?.join()
+        val routes =
+            runCatching { repository.getRouteData(stopCode) }
+                .getOrDefault(RouteData(emptyList()))
+        if (currentStopCode == stopCode) {
+            _uiState.update { it.copy(routeData = routes) }
+            // Routes arrive after the first timetable load; persist the destination-backed
+            // headsigns now so the widget picks them up too.
+            val state = _uiState.value
+            loadTimetable(stopCode, state.timetableDate, state.lastLiveEpochByLine)
+            // The persisted rows may have changed; show them without another fetch.
+            runCatching { repository.cachedBoard(stopCode, selectedDate = _uiState.value.timetableDate) }
+                .getOrNull()
+                ?.let { board -> _uiState.update { it.copy(board = filterBoard(board, state.timetableDate)) } }
         }
+    }
 
     /** Loads the selected day's timetable after each line's last live prediction. */
     private suspend fun loadTimetable(
@@ -360,6 +374,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return enriched
     }
 
+    /** Date the day link would open, or null when there is nothing in either direction. */
+    val adjacentDate: (DayDirection) -> java.time.LocalDate? = { direction ->
+        val state = _uiState.value
+        adjacentServiceDate(state.timetableDate, direction, state.liveServiceDates, repository.timetableEntries)
+    }
+
+    val jumpDays: (DayDirection) -> Unit = { direction ->
+        adjacentDate(direction)?.let { setTimetableDate(it) }
+    }
+
     fun setTimetableDate(date: java.time.LocalDate) =
         viewModelScope.launch {
             val stopCode = currentStopCode ?: return@launch
@@ -368,9 +392,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loadTimetable(stopCode, date, _uiState.value.lastLiveEpochByLine)
             // Changing the date never needs a fresh RTI fetch; countdowns come from cache.
             val cached =
-                runCatching { repository.cachedBoard(stopCode) }
+                runCatching { repository.cachedBoard(stopCode, selectedDate = _uiState.value.timetableDate) }
                     .getOrNull()
-                    ?.let { filterBoard(it) }
+                    ?.let { filterBoard(it, date) }
             if (cached != null) {
                 _uiState.update { it.copy(board = cached) }
             }
@@ -453,6 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { rawBoard ->
                 if (currentStopCode != stopCode) return@onSuccess
                 val lastLiveByLine = latestLiveEpochByLine(rawBoard.arrivals)
+                val liveDates = liveServiceDates(rawBoard.arrivals)
                 val today = java.time.LocalDate.now()
                 val date = _uiState.value.timetableDate
                 // A past date must show its whole published day, not be filtered by today's
@@ -461,23 +486,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Advance only when the published timetable has no service at all today, and
                 // never override a date the user picked. Just-gone-midnight always has a
                 // service (e.g. 00:09), so it stays on today instead of duplicating it 24h later.
-                if (date == today && !timetableDateManuallySet &&
-                    repository.nextTimetableDate(date) != date
-                ) {
-                    val next = repository.nextTimetableDate(date.plusDays(1))
+                val automaticDate = date == today && !timetableDateManuallySet
+                val noServiceToday = today !in liveDates && repository.nextTimetableDate(date) != date
+                if (automaticDate && noServiceToday) {
+                    val next =
+                        adjacentServiceDate(date, DayDirection.NEXT, liveDates, repository.timetableEntries)
+                            ?: repository.nextTimetableDate(date.plusDays(1))
                     if (currentStopCode == stopCode) {
                         _uiState.update { it.copy(timetableDate = next) }
                         loadTimetable(stopCode, next, emptyMap())
                     }
                 }
                 // Re-read cache so the board includes the timetable we just persisted.
-                val board = filterBoard(runCatching { repository.cachedBoard(stopCode) }.getOrDefault(rawBoard))
+                val board =
+                    filterBoard(
+                        runCatching {
+                            repository.cachedBoard(stopCode, selectedDate = _uiState.value.timetableDate)
+                        }.getOrDefault(rawBoard),
+                        date,
+                    )
                 _uiState.update {
                     it.copy(
                         board = board,
                         isLoadingBoard = false,
                         error = null,
                         lastLiveEpochByLine = lastLiveByLine,
+                        liveServiceDates = liveDates,
                     )
                 }
                 // Map buses come from the unfiltered RTI board: "show terminating buses"
@@ -492,14 +526,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-    private suspend fun filterBoard(board: StopArrivals): StopArrivals {
+    /** Shows only arrivals whose actual time falls on the selected date. */
+    private suspend fun filterBoard(
+        board: StopArrivals,
+        date: java.time.LocalDate,
+    ): StopArrivals {
         val showTerminating = appPreferences.showTerminatingBuses.first()
         val showCancelled = appPreferences.showCancelledBuses.first()
         return board.copy(
             arrivals =
                 board.arrivals.filter { arrival ->
-                    (showTerminating || !arrival.terminatesHere) &&
-                        (showCancelled || !arrival.isCancelled)
+                    val rightDate = arrival.occursOn(date)
+                    val allowed =
+                        (showTerminating || !arrival.terminatesHere) &&
+                            (showCancelled || !arrival.isCancelled)
+                    rightDate && allowed
                 },
         )
     }

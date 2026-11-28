@@ -42,16 +42,16 @@ import info.travelwest.data.model.StopArrivals
 import info.travelwest.ui.theme.rememberAppColorTheme
 import info.travelwest.ui.util.LineColors
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val timeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(ZoneId.systemDefault())
+private val timeFormat = DateTimeFormatter.ofPattern(AppConstants.TIME_FORMAT).withZone(AppConstants.TIMETABLE_ZONE)
 
 /** Data displayed by the board, grouped so the composable takes a small API. */
 data class ArrivalsBoardState(
     val board: StopArrivals?,
     val isLoading: Boolean,
     val error: String?,
+    val showTimes: Boolean = true,
 )
 
 /** Callbacks for arrival rows. */
@@ -65,10 +65,12 @@ fun ArrivalsBoard(
     state: ArrivalsBoardState,
     actions: ArrivalsBoardActions = ArrivalsBoardActions(),
     modifier: Modifier = Modifier,
+    footer: @Composable () -> Unit = {},
 ) {
     val board = state.board
     val isLoading = state.isLoading
     val error = state.error
+    val showTimes = state.showTimes
     val onArrivalClick = actions.onArrivalClick
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
@@ -119,7 +121,7 @@ fun ArrivalsBoard(
             if (board != null && board.arrivals.isEmpty()) {
                 item {
                     Text(
-                        text = "No upcoming arrivals reported for this stop.",
+                        text = "No arrivals reported for this stop.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
@@ -128,9 +130,10 @@ fun ArrivalsBoard(
 
             board?.arrivals?.let { arrivals ->
                 items(arrivals) { arrival ->
-                    ArrivalRow(arrival, onArrivalClick)
+                    ArrivalRow(arrival, onArrivalClick, showTimes)
                 }
             }
+            item { footer() }
         }
     }
 }
@@ -188,6 +191,7 @@ private fun NoticeText(notice: String) {
 private fun ArrivalRow(
     arrival: ArrivalInfo,
     onClick: (ArrivalInfo) -> Unit,
+    showTime: Boolean,
 ) {
     val theme by rememberAppColorTheme()
     val rowColor =
@@ -268,22 +272,27 @@ private fun ArrivalRow(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (arrival.isTimetabled) {
-                    Icon(
-                        painter = androidx.compose.ui.res.painterResource(info.travelwest.R.drawable.ic_calendar_grid),
-                        contentDescription = "Timetabled",
-                        tint = rowColor,
-                        modifier = Modifier.size(20.dp).padding(end = 2.dp),
+            if (showTime) {
+                Spacer(Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (arrival.isTimetabled) {
+                        Icon(
+                            painter =
+                                androidx.compose.ui.res.painterResource(
+                                    info.travelwest.R.drawable.ic_calendar_grid,
+                                ),
+                            contentDescription = "Timetabled",
+                            tint = rowColor,
+                            modifier = Modifier.size(20.dp).padding(end = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = arrival.countdownText,
+                        color = rowColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
                     )
                 }
-                Text(
-                    text = arrival.countdownText,
-                    color = rowColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                )
             }
         }
     }
