@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TravelWest"
+rootProject.name = "app"
 include(":app")

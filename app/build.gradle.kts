@@ -14,11 +14,11 @@ detekt {
 }
 
 android {
-    namespace = "info.travelwest"
+    namespace = "uk.consto.buswhen"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "info.travelwest"
+        applicationId = "uk.consto.buswhen"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
