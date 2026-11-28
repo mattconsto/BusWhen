@@ -1,6 +1,7 @@
 package info.travelwest.widget
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -93,7 +94,9 @@ internal fun PreviewCard(state: WidgetPreviewState) {
                         text = if (canGoPrev) "‹" else "",
                         color = fg,
                         fontSize = 22.sp,
-                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
+                        modifier =
+                            Modifier.width(24.dp).padding(top = 0.25.dp)
+                                .clickable(enabled = canGoPrev) { state.onPrev() },
                     )
                     Text(
                         text = abbreviatePlaceName(board?.stopName ?: stop?.commonName ?: "TravelWest Live"),
@@ -108,7 +111,9 @@ internal fun PreviewCard(state: WidgetPreviewState) {
                         text = if (canGoNext) "›" else "",
                         color = fg,
                         fontSize = 22.sp,
-                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
+                        modifier =
+                            Modifier.width(24.dp).padding(top = 0.25.dp)
+                                .clickable(enabled = canGoNext) { state.onNext() },
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -183,7 +188,12 @@ internal fun PreviewCard(state: WidgetPreviewState) {
                         fontSize = 9.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    Text("↻", color = fg, fontSize = 16.sp)
+                    Text(
+                        "↻",
+                        color = fg,
+                        fontSize = 16.sp,
+                        modifier = Modifier.clickable { state.onRefresh() },
+                    )
                 }
             }
         }

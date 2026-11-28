@@ -39,6 +39,30 @@ class RouteLabelTest {
     )
 
     @Test
+    fun directionInQualifierOnlyWhenStopNamesCollide() {
+        val a = route("1", listOf(stop("s", "S"), stop("a", "The Avenue", "NE-bound"), stop("z", "Terminus")))
+        val other = route("1", listOf(stop("s", "S"), stop("b", "Other Road"), stop("y", "Terminus")))
+        assertEquals(
+            "1 - via The Avenue",
+            routeChipLabel(a, listOf(a, other), "s"),
+        )
+
+        val b =
+            route("1", listOf(stop("s", "S"), stop("c", "The Avenue", "SW-bound"), stop("y", "Terminus")))
+        assertEquals(
+            "1 - via The Avenue (NE-bound)",
+            routeChipLabel(a, listOf(a, b), "s"),
+        )
+    }
+
+    @Test
+    fun chipIndicesSortLineNumbersNumerically() {
+        val eleven = route("11", listOf(stop("s", "Stop"), stop("a", "A")))
+        val two = route("2", listOf(stop("s", "Stop"), stop("b", "B")))
+        assertEquals(listOf(1, 0), routeChipIndices(listOf(eleven, two), "s"))
+    }
+
+    @Test
     fun identicalStopsOnOneLineShareASingleChip() {
         val stops = listOf(stop("s", "Perrymead"), stop("b", "Bus Station"))
         val first = route("SKY", stops)
@@ -49,7 +73,7 @@ class RouteLabelTest {
                 geometry = listOf(listOf(info.travelwest.data.model.MapPoint(51.4, -2.6))),
             )
         val otherLine = route("1", stops)
-        assertEquals(listOf(0, 2), routeChipIndices(listOf(first, second, otherLine)))
+        assertEquals(listOf(2, 0), routeChipIndices(listOf(first, second, otherLine), "s"))
     }
 
     @Test
@@ -57,14 +81,14 @@ class RouteLabelTest {
         val a = route("SKY", listOf(stop("s", "Perrymead"), stop("a", "A")))
         val b = route("SKY", listOf(stop("s", "Perrymead"), stop("b", "B")))
         val aAgain = route("SKY", listOf(stop("s", "Perrymead"), stop("a", "A")))
-        assertEquals(listOf(0, 1), routeChipIndices(listOf(a, b, aAgain)))
+        assertEquals(listOf(0, 1), routeChipIndices(listOf(a, b, aAgain), "s"))
     }
 
     @Test
     fun terminusStopHasNoRouteChip() {
         val terminus = route("SKY", listOf(stop("s", "Perrymead")))
         val onward = route("1", listOf(stop("s", "Perrymead"), stop("b", "Bus Station")))
-        assertEquals(listOf(1), routeChipIndices(listOf(terminus, onward)))
+        assertEquals(listOf(1), routeChipIndices(listOf(terminus, onward), "s"))
     }
 
     @Test

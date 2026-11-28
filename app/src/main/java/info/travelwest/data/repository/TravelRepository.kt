@@ -30,13 +30,11 @@ import info.travelwest.data.model.TimetabledArrivalEntity
 import info.travelwest.data.model.stopFamilyName
 import info.travelwest.data.model.toInfo
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -73,16 +71,17 @@ class TravelRepository(
         val at: Long,
     )
 
-    private val routeCache = mutableMapOf<String, TimedCache<RouteData>>()
-    private val timetableCache = mutableMapOf<String, TimedCache<List<info.travelwest.data.model.TimetableEntryDto>>>()
-    private val missingStopCache = mutableMapOf<String, StopPointEntity>()
+    private val metadata = ApiMetadataCache(database, routeApi)
     private val recentArrivals = mutableMapOf<String, TimedCache<StopArrivals>>()
     private val arrivalLocks = mutableMapOf<String, Mutex>()
-    private var lastTimetableStop: String? = null
+    private var lastTimetableEntries: List<TimetableEntryDto> = emptyList()
 
     /** Serialises app polling, manual taps and the widget worker for the same stop. */
     private fun arrivalLock(stopCode: String): Mutex =
         synchronized(arrivalLocks) { arrivalLocks.getOrPut(stopCode) { Mutex() } }
+
+    /** Line numbers serving a stop, one entry each, naturally sorted. */
+    suspend fun getStopLines(stopCode: String): List<String> = metadata.stopLines(stopCode)
 
     val favourites: Flow<List<FavouriteStopEntity>> = favouriteDao.all()
     val lastNaptanSyncEpoch: Flow<Long?> = appPreferences.lastNaptanSyncEpoch
@@ -468,40 +467,34 @@ class TravelRepository(
      */
     suspend fun getRouteData(stopCode: String): RouteData =
         withContext(Dispatchers.IO) {
-            val cached = routeCache[stopCode]
-            if (cached != null && System.currentTimeMillis() - cached.at < AppConstants.ROUTE_CACHE_TTL_MS) {
-                return@withContext cached.value
-            }
-            val stopService =
-                runCatching<info.travelwest.data.model.StopServiceDto?> {
-                    routeApi.getStopServices(stopCode).stops.firstOrNull()
-                }.getOrNull()
-            val services =
-                stopService
-                    ?.servicesList
-                    ?.split(';')
-                    ?.mapNotNull { part ->
-                        val bits = part.split(',')
-                        if (bits.size >= 2 && bits[0].isNotBlank()) bits[0].trim() to bits[1].trim() else null
-                    }
-                    ?.distinct()
-                    ?: return@withContext RouteData(emptyList())
-
-            val routes =
-                coroutineScope {
-                    services.map { (serviceCode, direction) ->
-                        async {
-                            runCatching { routeApi.getService(serviceCode).busServices }
-                                .getOrDefault(emptyList())
-                                .firstOrNull {
-                                    normalizeDirection(it.direction.orEmpty()) ==
-                                        normalizeDirection(direction)
-                                }
-                                ?.let { dto -> buildRouteInfo(dto, stopCode) }
+            metadata.cached("route:$stopCode", RouteData.serializer()) {
+                val services =
+                    metadata.stopService(stopCode)
+                        ?.servicesList
+                        ?.split(';')
+                        ?.mapNotNull { part ->
+                            val bits = part.split(',')
+                            if (bits.size >= 2 && bits[0].isNotBlank()) {
+                                bits[0].trim() to bits[1].trim()
+                            } else {
+                                null
+                            }
                         }
-                    }.awaitAll().filterNotNull()
-                }
-            RouteData(routes).also { routeCache[stopCode] = TimedCache(it, System.currentTimeMillis()) }
+                        ?.distinct()
+                        ?: return@cached RouteData(emptyList())
+
+                val routes =
+                    services.mapNotNull { (serviceCode, direction) ->
+                        runCatching { routeApi.getService(serviceCode).busServices }
+                            .getOrDefault(emptyList())
+                            .firstOrNull {
+                                normalizeDirection(it.direction.orEmpty()) ==
+                                    normalizeDirection(direction)
+                            }
+                            ?.let { dto -> buildRouteInfo(dto, stopCode) }
+                    }
+                RouteData(routes)
+            } ?: RouteData(emptyList())
         }
 
     private suspend fun buildRouteInfo(
@@ -578,22 +571,16 @@ class TravelRepository(
         return rest
     }
 
-    /** Static stop metadata, so a failed lookup is the only thing worth retrying. */
-    private suspend fun fetchMissingStops(missing: List<String>): List<StopPointEntity> {
-        val toFetch = missing.filterNot { missingStopCache.containsKey(it) }
-        if (toFetch.isNotEmpty()) {
-            coroutineScope {
-                toFetch.map { code ->
-                    async {
-                        runCatching { routeApi.getStop(code).stops.firstOrNull() }
-                            .getOrNull()
-                            ?.toEntityOrNull()
-                    }
-                }.awaitAll().filterNotNull().forEach { missingStopCache[it.atcoCode] = it }
-            }
+    /** Static stop metadata, cached with the rest so cold starts need no refetch. */
+    private suspend fun fetchMissingStops(missing: List<String>): List<StopPointEntity> =
+        missing.mapNotNull { code ->
+            val key = "missing:$code"
+            metadata.read(key, StopPointEntity.serializer())
+                ?: runCatching { routeApi.getStop(code).stops.firstOrNull() }
+                    .getOrNull()
+                    ?.toEntityOrNull()
+                    ?.also { metadata.put(key, StopPointEntity.serializer(), it) }
         }
-        return missing.mapNotNull { missingStopCache[it] }
-    }
 
     private fun StopServiceDto.toEntityOrNull(): StopPointEntity? {
         val lat = lat?.toDoubleOrNull()
@@ -619,7 +606,7 @@ class TravelRepository(
      * Falls back to [from] if nothing is scheduled in the next week.
      */
     fun nextTimetableDate(from: LocalDate): LocalDate {
-        val entries = timetableCache[lastTimetableStop]?.value.orEmpty()
+        val entries = lastTimetableEntries
         if (entries.isEmpty()) return from
         return (0..7)
             .map { from.plusDays(it.toLong()) }
@@ -685,16 +672,13 @@ class TravelRepository(
         now: Long = System.currentTimeMillis(),
     ): List<ArrivalInfo> =
         withContext(Dispatchers.IO) {
-            val cached = timetableCache[stopCode]
             val entries =
-                if (cached != null && System.currentTimeMillis() - cached.at < AppConstants.TIMETABLE_CACHE_TTL_MS) {
-                    cached.value
-                } else {
-                    runCatching { timetableApi.getStopTimetable(stopCode) }.getOrDefault(emptyList()).also {
-                        timetableCache[stopCode] = TimedCache(it, System.currentTimeMillis())
-                    }
-                }
-            lastTimetableStop = stopCode
+                metadata.cached(
+                    "timetable:$stopCode",
+                    ListSerializer(TimetableEntryDto.serializer()),
+                ) { timetableApi.getStopTimetable(stopCode) }
+                    .orEmpty()
+            lastTimetableEntries = entries
             if (entries.isEmpty()) return@withContext emptyList()
             val dayName = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
             val zone = ZoneId.systemDefault()

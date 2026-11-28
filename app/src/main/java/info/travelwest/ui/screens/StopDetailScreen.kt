@@ -59,10 +59,12 @@ import info.travelwest.ui.MainViewModel
 import info.travelwest.ui.components.ArrivalsBoard
 import info.travelwest.ui.components.ArrivalsBoardActions
 import info.travelwest.ui.components.ArrivalsBoardState
+import info.travelwest.ui.components.LoadVisibleStopLines
 import info.travelwest.ui.components.MapData
 import info.travelwest.ui.components.MapInteractionCallbacks
 import info.travelwest.ui.components.MapViewOptions
 import info.travelwest.ui.components.OsmMapView
+import info.travelwest.ui.components.StopRoutePills
 import info.travelwest.ui.theme.rememberAppColorTheme
 import info.travelwest.ui.util.LineColors
 import info.travelwest.ui.util.naturalStopOrder
@@ -207,7 +209,11 @@ fun StopDetailScreen(
                     ?.minByOrNull { it.scheduledEpochMs ?: Long.MAX_VALUE }
                     ?.takeIf { it.lineName.isNotBlank() }
                     ?: return@LaunchedEffect
-            if (routeChipIndices(routes).any { routes[it].lineName.equals(first.lineName, ignoreCase = true) }) {
+            if (routeChipIndices(
+                    routes,
+                    stopCode,
+                ).any { routes[it].lineName.equals(first.lineName, ignoreCase = true) }
+            ) {
                 selectRouteForLine(first.lineName, first.headsign)
                 autoSelectedRoute = true
             }
@@ -324,7 +330,7 @@ fun StopDetailScreen(
                             },
                         ),
                 )
-                if (routeChipIndices(routes).isNotEmpty()) {
+                if (routeChipIndices(routes, stopCode).isNotEmpty()) {
                     androidx.compose.material3.Button(
                         onClick = { showRouteStops = true },
                         modifier =
@@ -346,32 +352,45 @@ fun StopDetailScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                val pickerListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                LoadVisibleStopLines(pickerListState, alternatives.map { it.atcoCode }, viewModel)
+                LazyColumn(
+                    state = pickerListState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+                ) {
                     items(alternatives) { option ->
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                showStopPicker = false
-                                onOpenStop(option.atcoCode)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showStopPicker = false
+                                    onOpenStop(option.atcoCode)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (option.atcoCode in state.favouriteCodes) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "Favourite stop",
-                                        tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
-                                        modifier = Modifier.padding(end = 8.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (option.atcoCode in state.favouriteCodes) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = "Favourite stop",
+                                            tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
+                                            modifier = Modifier.padding(end = 8.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = stopDisplayName(option),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
-                                Text(
-                                    text = stopDisplayName(option),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
                             }
+                            StopRoutePills(
+                                state.stopLines[option.atcoCode].orEmpty(),
+                                startPadding = 16.dp,
+                                topPadding = (-2).dp,
+                            )
                         }
                     }
                 }
@@ -392,19 +411,13 @@ fun StopDetailScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    routeChipIndices(routes).forEach { index ->
+                    routeChipIndices(routes, stopCode).forEach { index ->
                         val route = routes[index]
                         FilterChip(
                             selected = index == selectedRouteIndex,
                             onClick = { selectedRouteIndex = index },
                             label = {
-                                Text(
-                                    routeChipLabel(
-                                        route = route,
-                                        group = routes.filter { it.lineName == route.lineName },
-                                        currentStopCode = stopCode,
-                                    ),
-                                )
+                                Text(routeChipLabel(route, routes.filter { it.lineName == route.lineName }, stopCode))
                             },
                             modifier = Modifier.padding(end = 8.dp),
                         )
@@ -416,22 +429,66 @@ fun StopDetailScreen(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(route?.futureStops.orEmpty()) { future ->
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                showRouteStops = false
-                                onOpenStop(future.atcoCode)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = stopDisplayName(future),
-                                modifier = Modifier.fillMaxWidth(),
+                FutureStopsList(
+                    stops = route?.futureStops.orEmpty(),
+                    favouriteCodes = state.favouriteCodes,
+                    stopLines = state.stopLines,
+                    viewModel = viewModel,
+                    onOpenStop = { code ->
+                        showRouteStops = false
+                        onOpenStop(code)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Remaining stops with lazy line pills and favourite markers. */
+@Composable
+private fun FutureStopsList(
+    stops: List<StopPointEntity>,
+    favouriteCodes: Set<String>,
+    stopLines: Map<String, List<String>>,
+    viewModel: MainViewModel,
+    onOpenStop: (String) -> Unit,
+) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LoadVisibleStopLines(listState, stops.map { it.atcoCode }, viewModel)
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+    ) {
+        items(stops) { future ->
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                androidx.compose.material3.TextButton(
+                    onClick = { onOpenStop(future.atcoCode) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (future.atcoCode in favouriteCodes) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Favourite stop",
+                                tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
+                                modifier = Modifier.padding(end = 8.dp),
                             )
                         }
+                        Text(
+                            text = stopDisplayName(future),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
+                StopRoutePills(
+                    stopLines[future.atcoCode].orEmpty(),
+                    startPadding = 16.dp,
+                    topPadding = (-2).dp,
+                )
             }
         }
     }

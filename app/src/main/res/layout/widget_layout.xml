@@ -5,7 +5,9 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@drawable/widget_background"
-    android:padding="10dp">
+    android:padding="10dp"
+    android:clipChildren="false"
+    android:clipToPadding="false">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -878,17 +880,19 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="0dp"
         android:orientation="horizontal"
         android:baselineAligned="false"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:clipChildren="false">
         <TextView
             android:id="@+id/widget_updated"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_gravity="center_vertical"
-            android:layout_marginTop="3dp"
+            android:includeFontPadding="true"
+            android:paddingBottom="2dp"
             android:textColor="#9FC0EC"
             android:textSize="9sp"
             android:maxLines="1"
@@ -899,6 +903,8 @@
             android:layout_height="28dp"
             android:layout_gravity="center_vertical"
             android:gravity="top|end"
+            android:includeFontPadding="true"
+            android:paddingBottom="2dp"
             android:maxLines="1"
             android:text="@string/widget_refresh"
             android:textColor="#FFFFFF"
