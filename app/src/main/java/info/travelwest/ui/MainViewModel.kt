@@ -57,6 +57,7 @@ data class MainUiState(
     val now: Long = System.currentTimeMillis(),
 )
 
+/** Owns screen state so rotation does not refetch the feeds. */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: TravelRepository = AppGraph.repository(application)
     private val appPreferences = AppGraph.appPreferences(application)
@@ -343,7 +344,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(timetableDate = date) }
             val after = if (date == java.time.LocalDate.now()) _uiState.value.lastLiveArrivalEpoch else null
             loadTimetable(stopCode, date, after)
-            refreshBoard()
+            // Changing the date never needs a fresh RTI fetch; countdowns come from cache.
+            val cached =
+                runCatching { repository.cachedBoard(stopCode) }
+                    .getOrNull()
+                    ?.let { filterBoard(it) }
+            if (cached != null) {
+                _uiState.update { it.copy(board = cached) }
+            }
         }
 
     fun closeStop() {
@@ -415,11 +423,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NaptanSyncWorker.ensureScheduled(getApplication())
         }
 
-    fun refreshBoard() =
+    fun refreshBoard(force: Boolean = false) =
         viewModelScope.launch {
             val stopCode = currentStopCode ?: return@launch
             _uiState.update { it.copy(isLoadingBoard = true) }
-            val result = repository.refreshArrivals(stopCode)
+            val result = repository.refreshArrivals(stopCode, force = force)
             result.onSuccess { rawBoard ->
                 if (currentStopCode != stopCode) return@onSuccess
                 val lastLive = latestLiveEpoch(rawBoard.arrivals)
@@ -450,7 +458,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastLiveArrivalEpoch = lastLive,
                     )
                 }
-                refreshBuses(board, stopCode)
+                // Map buses come from the unfiltered RTI board: "show terminating buses"
+                // is a display choice, but a terminating bus is still moving on the map.
+                refreshBuses(rawBoard, stopCode)
                 // We may just have re-persisted today's timetable after a date rollover.
                 TravelWestWidgetUpdater.updateAll(getApplication())
             }.onFailure { error ->

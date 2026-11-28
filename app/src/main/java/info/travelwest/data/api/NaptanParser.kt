@@ -5,11 +5,15 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.InputStream
 
+/** Feed metadata is kept so remote revisions can beat the cache. */
 data class NaptanParseResult(
     val stops: List<StopPointEntity>,
     val creationDateTime: String?,
     val revisionNumber: String?,
 )
+
+private const val MAX_LATITUDE = 90.0
+private const val MAX_LONGITUDE = 180.0
 
 private val LOCALITY_TAGS = setOf("LocalityName", "Suburb", "Town")
 
@@ -24,6 +28,7 @@ object NaptanParser {
         var revision: String? = null
     }
 
+    /** Streams the large feed so it is never held in memory at once. */
     fun parse(input: InputStream): NaptanParseResult {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setInput(input, "UTF-8")
@@ -104,7 +109,7 @@ object NaptanParser {
         return when {
             values["AtcoCode"].isNullOrBlank() -> null
             values["CommonName"].isNullOrBlank() -> null
-            lat !in -90.0..90.0 || lon !in -180.0..180.0 -> null
+            lat !in -MAX_LATITUDE..MAX_LATITUDE || lon !in -MAX_LONGITUDE..MAX_LONGITUDE -> null
             else ->
                 StopPointEntity(
                     atcoCode = values.getValue("AtcoCode"),

@@ -11,6 +11,7 @@ import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.model.TimetabledArrivalEntity
 import kotlinx.coroutines.flow.Flow
 
+/** Stop lookups by code, bounds and name feed the map and search. */
 @Dao
 interface StopDao {
     @Query("SELECT COUNT(*) FROM stop_points")
@@ -70,6 +71,7 @@ interface StopDao {
     ): List<StopPointEntity>
 }
 
+/** Stores favourite order so dragging survives restarts. */
 @Dao
 interface FavouriteDao {
     @Query("SELECT * FROM favourites ORDER BY sortOrder ASC")
@@ -97,6 +99,7 @@ interface FavouriteDao {
     suspend fun isFavourite(code: String): Boolean
 }
 
+/** Persists the chosen day so widgets show timetable rows offline. */
 @Dao
 interface TimetabledArrivalDao {
     @Query("SELECT * FROM timetabled_arrivals WHERE stopCode = :stopCode ORDER BY scheduledEpochMs")
@@ -109,6 +112,7 @@ interface TimetabledArrivalDao {
     suspend fun insertAll(arrivals: List<TimetabledArrivalEntity>)
 }
 
+/** Live cache; merges keep vanished buses visible as cancelled. */
 @Dao
 interface ArrivalDao {
     @Query("SELECT * FROM arrivals WHERE stopCode = :stopCode ORDER BY scheduledEpochMs, expectedEpochMs")

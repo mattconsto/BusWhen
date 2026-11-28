@@ -31,18 +31,18 @@ fun TravelWestTheme(
     val colorScheme =
         if (darkTheme) {
             darkColorScheme(
-                primary = Color(theme.primaryDark),
-                secondary = Color(theme.secondaryDark),
-                background = Color(theme.backgroundDark),
-                surface = Color(theme.backgroundDark),
+                primary = Color(theme.palette.primaryDark),
+                secondary = Color(theme.palette.secondaryDark),
+                background = Color(theme.palette.backgroundDark),
+                surface = Color(theme.palette.backgroundDark),
                 error = Color(0xFFEF9A9A),
             )
         } else {
             lightColorScheme(
-                primary = Color(theme.primaryLight),
-                secondary = Color(theme.secondaryLight),
-                background = Color(theme.backgroundLight),
-                surface = Color(theme.backgroundLight),
+                primary = Color(theme.palette.primaryLight),
+                secondary = Color(theme.palette.secondaryLight),
+                background = Color(theme.palette.backgroundLight),
+                surface = Color(theme.palette.backgroundLight),
                 error = Color(0xFFD32F2F),
             )
         }

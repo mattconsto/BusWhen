@@ -18,7 +18,7 @@ object LineColors {
         val hash = fnv1a(lineName.trim().ifBlank { "?" })
         // Golden-ratio spacing keeps similar strings far apart on the colour wheel.
         val hue = ((hash and 0x7fff_ffff).toFloat() * 137.508f) % 360f
-        return AndroidColor.HSVToColor(floatArrayOf(hue, theme.lineSaturation, theme.lineValue))
+        return AndroidColor.HSVToColor(floatArrayOf(hue, theme.palette.lineSaturation, theme.palette.lineValue))
     }
 
     /** Compose colour for the arrival board badge. */

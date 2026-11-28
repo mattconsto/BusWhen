@@ -43,6 +43,7 @@ import info.travelwest.data.local.NaptanInterval
 import info.travelwest.ui.MainViewModel
 import kotlin.math.roundToInt
 
+/** Writes through the ViewModel so widgets see setting changes too. */
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
@@ -119,7 +120,7 @@ fun SettingsScreen(
                                         Modifier
                                             .size(16.dp)
                                             .clip(RoundedCornerShape(50)),
-                                    color = Color(option.primaryLight),
+                                    color = Color(option.palette.primaryLight),
                                 ) {}
                                 Spacer(Modifier.height(4.dp))
                                 Text(

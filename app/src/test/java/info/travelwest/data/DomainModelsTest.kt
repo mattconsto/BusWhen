@@ -4,6 +4,7 @@ import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.ArrivalInfo
 import info.travelwest.data.model.latestLiveEpoch
 import info.travelwest.data.model.toInfo
+import info.travelwest.data.model.withNow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,6 +16,31 @@ import java.time.format.DateTimeFormatter
 class DomainModelsTest {
     private val scheduled = 1_000_000L
     private val now = 970_000L // 30 s before schedule
+
+    @Test
+    fun countdownAdvancesWithTheClockWithoutNewFeedData() {
+        val target = 3_600_000L
+        val info =
+            ArrivalInfo(
+                lineName = "1",
+                headsign = "City",
+                scheduledEpochMs = target,
+                expectedEpochMs = target,
+                vehicleId = "V",
+                isLate = false,
+                isDue = false,
+                countdownMinutes = 60,
+            )
+        val later = info.withNow(target - 120_000L)
+        assertEquals(2, later.countdownMinutes)
+        assertEquals("2 min", later.countdownText)
+        assertEquals(info.scheduledEpochMs, later.scheduledEpochMs)
+        assertEquals(info.expectedEpochMs, later.expectedEpochMs)
+
+        val imminent = info.withNow(target - 30_000L)
+        assertTrue(imminent.isDue)
+        assertEquals("Due", imminent.countdownText)
+    }
 
     @Test
     fun onTimeBusIsNotLate() {

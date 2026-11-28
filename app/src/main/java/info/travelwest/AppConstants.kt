@@ -1,11 +1,17 @@
 package info.travelwest
 
+/** Brand colours shared by the app theme, the map and the widget. */
+object BrandColors {
+    const val PRIMARY: Long = 0xFF1565C0
+    const val PRIMARY_DARK: Long = 0xFF0B1F52
+    const val BACKGROUND_LIGHT: Long = 0xFFF0F5FC
+}
+
 /** Public endpoints and timing constants for TravelWest Live. */
 object AppConstants {
-    const val NAPTAN_URL_PREFIX = "https://naptan.api.dft.gov.uk/v1/access-nodes?atcoAreaCodes="
-    const val NAPTAN_URL_SUFFIX = "&dataFormat=xml"
+    const val NAPTAN_URL = "https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=xml&atcoAreaCodes="
 
-    fun naptanUrl(areaCodes: List<String>): String = NAPTAN_URL_PREFIX + areaCodes.joinToString(",") + NAPTAN_URL_SUFFIX
+    fun naptanUrl(areaCodes: List<String>): String = NAPTAN_URL + areaCodes.joinToString(",")
 
     /** Feeds larger than this are downloaded only after user confirmation. */
     const val MAX_AUTO_NAPTAN_BYTES = 5L * 1024 * 1024
@@ -28,6 +34,10 @@ object AppConstants {
     const val DEFAULT_LAT = 51.4545
     const val DEFAULT_LON = -2.5879
     const val DEFAULT_ZOOM = 12.0
+
+    /** Bounds for every map; zoom past the tile source's native max is overzoom. */
+    const val MIN_MAP_ZOOM = 3.0
+    const val MAX_MAP_ZOOM = 21.0
 
     /** Zoom used when the location button recentres the map. */
     const val LOCATION_ZOOM = 17.5
@@ -80,6 +90,11 @@ object AppConstants {
     const val CLUSTER_DISTANCE_DP = 44f
     const val MAP_ANIMATION_MS = 700L
     const val FOLLOW_SUPPRESS_MS = 800L
+
+    /** Slow-changing feeds are cached; live RTI is only deduped across near-simultaneous callers. */
+    const val ROUTE_CACHE_TTL_MS = 24L * 60 * 60 * 1000
+    const val TIMETABLE_CACHE_TTL_MS = 12L * 60 * 60 * 1000
+    const val RTI_DEDUPE_WINDOW_MS = 30_000L
 
     /** Background cadence. */
     const val CLOCK_TICK_MS = 10_000L

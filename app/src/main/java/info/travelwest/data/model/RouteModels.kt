@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+/** Wire envelope; names mirror the route API JSON keys. */
 data class StopServicesResponse(val stops: List<StopServiceDto> = emptyList())
 
 @Serializable
@@ -23,6 +24,7 @@ data class BusServicesResponse(
 )
 
 @Serializable
+/** One scheduled service with its geometry and ordered stops. */
 data class BusServiceDto(
     @SerialName("line_name") val lineName: String? = null,
     val direction: String? = null,
@@ -35,6 +37,7 @@ data class BusServiceDto(
 )
 
 @Serializable
+/** Published schedule; operation days are full weekday names. */
 data class TimetableEntryDto(
     val service: String? = null,
     @SerialName("service_code") val serviceCode: String? = null,
@@ -43,6 +46,7 @@ data class TimetableEntryDto(
     val arrivals: List<String?> = emptyList(),
 )
 
+/** Decoded polyline point in WGS84 degrees. */
 data class MapPoint(val latitude: Double, val longitude: Double)
 
 /** A scheduled route through the selected stop, with its remaining stops and geometry. */
@@ -86,4 +90,5 @@ fun ArrivalInfo.withTimetableDestination(
     return if (destination == null) this else copy(headsign = destination)
 }
 
+/** Routes through one stop, kept together for label disambiguation. */
 data class RouteData(val routes: List<RouteInfo>)

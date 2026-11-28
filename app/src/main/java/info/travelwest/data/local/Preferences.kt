@@ -11,16 +11,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import info.travelwest.AppConstants
+import info.travelwest.BrandColors
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Selectable colour theme for the app UI and the bus-line colour palette. */
-enum class AppColorTheme(
-    val key: String,
-    val label: String,
+/** Concrete colours and bus-line HSV settings for one theme. */
+data class ThemePalette(
     val primaryLight: Long,
     val primaryDark: Long,
     val secondaryLight: Long,
@@ -29,34 +28,69 @@ enum class AppColorTheme(
     val backgroundDark: Long,
     val lineSaturation: Float,
     val lineValue: Float,
+)
+
+/** Selectable colour theme for the app UI and the bus-line colour palette. */
+enum class AppColorTheme(
+    val key: String,
+    val label: String,
+    val palette: ThemePalette,
 ) {
     TRAVELWEST(
-        "travelwest", "TravelWest",
-        0xFF1565C0, 0xFF90CAF9,
-        0xFF0B1F52, 0xFFC2D8FC,
-        0xFFF0F5FC, 0xFF121826,
-        0.72f, 0.82f,
+        "travelwest",
+        "TravelWest",
+        ThemePalette(
+            BrandColors.PRIMARY,
+            0xFF90CAF9,
+            BrandColors.PRIMARY_DARK,
+            0xFFC2D8FC,
+            BrandColors.BACKGROUND_LIGHT,
+            0xFF121826,
+            0.72f,
+            0.82f,
+        ),
     ),
     FOREST(
-        "forest", "Forest",
-        0xFF2E7D32, 0xFF81C784,
-        0xFF1B4332, 0xFFC8E6C9,
-        0xFFF1F8F2, 0xFF122018,
-        0.65f, 0.80f,
+        "forest",
+        "Forest",
+        ThemePalette(
+            0xFF2E7D32,
+            0xFF81C784,
+            0xFF1B4332,
+            0xFFC8E6C9,
+            0xFFF1F8F2,
+            0xFF122018,
+            0.65f,
+            0.80f,
+        ),
     ),
     SUNSET(
-        "sunset", "Sunset",
-        0xFFE65100, 0xFFFFB74D,
-        0xFF7A3B00, 0xFFFFE0B2,
-        0xFFFFF7F0, 0xFF241810,
-        0.70f, 0.85f,
+        "sunset",
+        "Sunset",
+        ThemePalette(
+            0xFFE65100,
+            0xFFFFB74D,
+            0xFF7A3B00,
+            0xFFFFE0B2,
+            0xFFFFF7F0,
+            0xFF241810,
+            0.70f,
+            0.85f,
+        ),
     ),
     VIOLET(
-        "violet", "Violet",
-        0xFF6A1B9A, 0xFFCE93D8,
-        0xFF3D1A4D, 0xFFE1BEE7,
-        0xFFFAF5FF, 0xFF1C1224,
-        0.68f, 0.84f,
+        "violet",
+        "Violet",
+        ThemePalette(
+            0xFF6A1B9A,
+            0xFFCE93D8,
+            0xFF3D1A4D,
+            0xFFE1BEE7,
+            0xFFFAF5FF,
+            0xFF1C1224,
+            0.68f,
+            0.84f,
+        ),
     ),
     ;
 
@@ -268,6 +302,15 @@ class AppPreferences(private val context: Context) {
 
 private val Context.widgetDataStore: DataStore<Preferences> by preferencesDataStore(name = "widget_prefs")
 
+/** Styling and ordering written together when the user saves a widget. */
+data class WidgetConfig(
+    val stopIds: List<String>,
+    val colorMode: String,
+    val opacity: Int,
+    val loop: Boolean = true,
+    val index: Int = 0,
+)
+
 /**
  * Per-widget configuration: the ordered list of favourite stop AtcoCodes to show,
  * the styling choices, and which stop is currently displayed.
@@ -309,18 +352,14 @@ class WidgetPreferences(private val context: Context) {
 
     suspend fun saveWidgetConfig(
         appWidgetId: Int,
-        stopIds: List<String>,
-        colorMode: String,
-        opacity: Int,
-        loop: Boolean = true,
-        index: Int = 0,
+        config: WidgetConfig,
     ) {
         context.widgetDataStore.edit {
-            it[stringPreferencesKey(stopsKey(appWidgetId))] = stopIds.joinToString(",")
-            it[stringPreferencesKey(colorKey(appWidgetId))] = colorMode
-            it[intPreferencesKey(opacityKey(appWidgetId))] = opacity
-            it[booleanPreferencesKey(loopKey(appWidgetId))] = loop
-            it[intPreferencesKey(indexKey(appWidgetId))] = index
+            it[stringPreferencesKey(stopsKey(appWidgetId))] = config.stopIds.joinToString(",")
+            it[stringPreferencesKey(colorKey(appWidgetId))] = config.colorMode
+            it[intPreferencesKey(opacityKey(appWidgetId))] = config.opacity
+            it[booleanPreferencesKey(loopKey(appWidgetId))] = config.loop
+            it[intPreferencesKey(indexKey(appWidgetId))] = config.index
         }
     }
 

@@ -6,11 +6,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -54,16 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import info.travelwest.data.local.WidgetConfig
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.repository.AppGraph
 import info.travelwest.ui.theme.TravelWestTheme
-import info.travelwest.ui.util.abbreviatePlaceName
 import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.ui.util.stopDisplayName
 import kotlinx.coroutines.launch
@@ -95,7 +91,10 @@ class WidgetConfigActivity : ComponentActivity() {
                         // Saving must survive the screen leaving composition, so use Activity scope.
                         lifecycleScopeLaunch {
                             val preferences = AppGraph.widgetPreferences(this@WidgetConfigActivity)
-                            preferences.saveWidgetConfig(appWidgetId, stopIds, colorMode, opacity, loop, 0)
+                            preferences.saveWidgetConfig(
+                                appWidgetId,
+                                WidgetConfig(stopIds, colorMode, opacity, loop),
+                            )
                             TravelWestWidgetUpdater.update(this@WidgetConfigActivity, appWidgetId)
                             setResult(
                                 RESULT_OK,
@@ -132,7 +131,9 @@ private fun ConfigScreen(
     var searchResults by remember { mutableStateOf<List<StopPointEntity>>(emptyList()) }
     var previewBoard by remember { mutableStateOf<StopArrivals?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var batteryRestricted by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        batteryRestricted = !PowerSettingsLauncher.isExempt(context)
         val repository = AppGraph.repository(context)
         repository.initialize()
         favourites = repository.favouriteStops()
@@ -215,13 +216,55 @@ private fun ConfigScreen(
         ) {
             item {
                 PreviewCard(
-                    stop = knownStops[selected.firstOrNull()],
-                    board = previewBoard,
-                    colorMode = colorMode,
-                    opacity = opacity,
-                    canGoPrev = loop && selected.size > 1,
-                    canGoNext = selected.size > 1,
+                    WidgetPreviewState(
+                        stop = knownStops[selected.firstOrNull()],
+                        board = previewBoard,
+                        colorMode = colorMode,
+                        opacity = opacity,
+                        canGoPrev = loop && selected.size > 1,
+                        canGoNext = selected.size > 1,
+                    ),
                 )
+            }
+            if (batteryRestricted) {
+                item {
+                    Card(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { PowerSettingsLauncher.open(context) },
+                        colors =
+                            androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Keep the widget updating",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    text =
+                                        "Power saving can stop background updates. Tap to open " +
+                                            "this app's battery settings and choose Unrestricted.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             item {
                 SettingsCard("Colour") {
@@ -358,226 +401,12 @@ private fun ConfigScreen(
     }
 }
 
-@Composable
-private fun PreviewCard(
-    stop: StopPointEntity?,
-    board: StopArrivals?,
-    colorMode: String,
-    opacity: Int,
-    canGoPrev: Boolean,
-    canGoNext: Boolean,
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val dark =
-        when (colorMode) {
-            "dark" -> true
-            "light" -> false
-            else -> androidx.compose.foundation.isSystemInDarkTheme()
-        }
-    val alpha =
-        when (opacity) {
-            0 -> 0
-            100 -> 254
-            else -> ((opacity.coerceIn(0, 100) / 100f) * 254).toInt().coerceIn(1, 254)
-        }
-    val rgb = if (dark) 0x0B1F52 else 0xF0F5FC
-    val bg = Color((alpha shl 24) or (rgb and 0x00FFFFFF))
-    val fg = if (dark) Color.White else Color(0xFF0B1F52)
-    val sub = if (dark) Color(0xFFC2D8FC) else Color(0xFF3B5B88)
-    val timeFormat =
-        remember {
-            java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                .withZone(java.time.ZoneId.systemDefault())
-        }
-
-    Column {
-        Text(
-            "Preview",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
-        )
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(178.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(
-                                Color(0xFF06102B),
-                                Color(0xFF0B1F52),
-                                Color(0xFF1565C0),
-                            ),
-                        ),
-                    ),
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth(0.8f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(bg)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (canGoPrev) "‹" else "",
-                        color = fg,
-                        fontSize = 22.sp,
-                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
-                    )
-                    Text(
-                        text = abbreviatePlaceName(board?.stopName ?: stop?.commonName ?: "TravelWest Live"),
-                        color = fg,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = if (canGoNext) "›" else "",
-                        color = fg,
-                        fontSize = 22.sp,
-                        modifier = Modifier.width(24.dp).padding(top = 0.25.dp),
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                val arrivals = board?.arrivals.orEmpty().take(3)
-                if (arrivals.isEmpty()) {
-                    Text(
-                        "No arrivals reported",
-                        color = sub,
-                        fontSize = 10.sp,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                } else {
-                    arrivals.forEach { arrival ->
-                        val color = if (arrival.isLate) Color(0xFFFF5252) else sub
-                        val weight =
-                            if (arrival.isLate) {
-                                androidx.compose.ui.text.font.FontWeight.Bold
-                            } else {
-                                androidx.compose.ui.text.font.FontWeight.Normal
-                            }
-                        val time =
-                            if (arrival.isCancelled) {
-                                "Cancelled"
-                            } else {
-                                arrival.countdownTargetEpochMs?.let {
-                                    timeFormat.format(java.time.Instant.ofEpochMilli(it))
-                                } ?: "—"
-                            }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = arrival.lineName.ifBlank { "?" },
-                                color = color,
-                                fontWeight = weight,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                modifier = Modifier.width(24.dp),
-                            )
-                            Text(
-                                text =
-                                    abbreviatePlaceName(
-                                        arrival.headsign.ifBlank {
-                                            if (arrival.isTimetabled) "Timetabled" else ""
-                                        },
-                                    ),
-                                color = color,
-                                fontWeight = weight,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = time,
-                                color = color,
-                                fontWeight = weight,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text =
-                            board?.fetchedAt?.let { "Updated ${timeFormat.format(java.time.Instant.ofEpochMilli(it))}" }
-                                ?: "No data yet",
-                        color = sub,
-                        fontSize = 9.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("↻", color = fg, fontSize = 16.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsCard(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors =
-            androidx.compose.material3.CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            ),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(text = title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SegmentedSelector(
-    options: List<Pair<String, String>>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            val isSelected = selected == value
-            Surface(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(value) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        color =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                    )
-                }
-            }
-        }
-    }
-}
+/** Inputs for the preview card shown above the widget settings. */
+internal data class WidgetPreviewState(
+    val stop: StopPointEntity?,
+    val board: StopArrivals?,
+    val colorMode: String,
+    val opacity: Int,
+    val canGoPrev: Boolean,
+    val canGoNext: Boolean,
+)

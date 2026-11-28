@@ -35,6 +35,7 @@ import info.travelwest.ui.util.stopDisplayName
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+/** Drag ordering is persisted when the user lets go. */
 @Composable
 fun FavouritesScreen(
     viewModel: MainViewModel,

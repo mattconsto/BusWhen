@@ -17,12 +17,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Position plus compass heading from platform sensors only. */
 data class UserLocation(
     val latitude: Double,
     val longitude: Double,
     val heading: Float,
 )
 
+/** Permission and last-fix helpers, separate from the live tracker. */
 object LocationHelper {
     fun hasPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==

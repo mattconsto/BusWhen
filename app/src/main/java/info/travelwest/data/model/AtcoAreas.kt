@@ -1,168 +1,163 @@
 package info.travelwest.data.model
 
+/** NaPTAN area identity: the three-digit prefix of an AtcoCode and its region. */
 data class AtcoArea(val code: String, val name: String, val region: String)
 
-/** ATCO area codes published by NaPTAN (first three digits of an AtcoCode). */
+/** Published NaPTAN areas, kept as data so callers never parse a bespoke format. */
 object AtcoAreas {
-    private val DATA =
-        """
-        010|Bristol|South West
-        017|South Gloucestershire|South West
-        018|Bath & North East Somerset|South West
-        019|North Somerset|South West
-        020|Bedford|South East
-        021|Central Bedfordshire|South East
-        029|Luton|South East
-        030|West Berkshire|South East
-        035|Wokingham|South East
-        036|Windsor & Maidenhead|South East
-        037|Slough|South East
-        038|Bracknell Forest|South East
-        039|Reading|South East
-        040|Buckinghamshire|South East
-        049|Milton Keynes|South East
-        050|Cambridgeshire|East Anglia
-        059|Peterborough|East Midlands
-        060|Cheshire East|North West
-        061|Cheshire West & Chester|North West
-        068|Halton|North West
-        069|Warrington|North West
-        075|Hartlepool|North East
-        076|Darlington|North East
-        077|Stockton-on-Tees|North East
-        078|Redcar & Cleveland|North East
-        079|Middlesbrough|North East
-        080|Cornwall|South West
-        090|Cumbria|North West
-        100|Derbyshire|East Midlands
-        109|Derby|East Midlands
-        110|Devon|South West
-        118|Plymouth|South West
-        119|Torbay|South West
-        120|Dorset|South West
-        128|Poole|South West
-        129|Bournemouth|South West
-        130|Durham|North East
-        140|East Sussex|South East
-        149|Brighton and Hove|South East
-        150|Essex|South East
-        158|Southend-on-Sea|South East
-        159|Thurrock|South East
-        160|Gloucestershire|South West
-        180|Greater Manchester|North West
-        190|Hampshire|South West
-        198|Southampton|South West
-        199|Portsmouth|South West
-        200|Worcestershire|West Midlands
-        209|Herefordshire|West Midlands
-        210|Hertfordshire|South East
-        220|East Riding of Yorkshire|Yorkshire
-        227|North Lincolnshire|East Midlands
-        228|North East Lincolnshire|East Midlands
-        229|Kingston upon Hull|Yorkshire
-        230|Isle of Wight|South East
-        240|Kent|South East
-        249|Medway|South East
-        250|Lancashire|North West
-        258|Blackburn with Darwen|North West
-        259|Blackpool|North West
-        260|Leicestershire|East Midlands
-        268|Rutland|East Midlands
-        269|Leicester|East Midlands
-        270|Lincolnshire|East Midlands
-        280|Merseyside|North West
-        290|Norfolk|East Anglia
-        300|West Northamptonshire|East Midlands
-        305|North Northamptonshire|East Midlands
-        310|Northumberland|North East
-        320|North Yorkshire|Yorkshire
-        329|York|Yorkshire
-        330|Nottinghamshire|East Midlands
-        339|Nottingham|East Midlands
-        340|Oxfordshire|South East
-        350|Shropshire|West Midlands
-        359|Telford & Wrekin|West Midlands
-        360|Somerset|South West
-        370|South Yorkshire|Yorkshire
-        380|Staffordshire|West Midlands
-        389|Stoke-on-Trent|West Midlands
-        390|Suffolk|East Anglia
-        400|Surrey|South East
-        410|Tyne & Wear|North East
-        420|Warwickshire|West Midlands
-        430|West Midlands|West Midlands
-        440|West Sussex|South East
-        450|West Yorkshire|Yorkshire
-        460|Wiltshire|South West
-        468|Swindon|South West
-        490|Greater London|London
-        511|Denbighshire|Wales
-        512|Flintshire|Wales
-        513|Conwy|Wales
-        514|Wrexham|Wales
-        521|Pembrokeshire|Wales
-        522|Carmarthenshire|Wales
-        523|Ceredigion|Wales
-        531|Newport|Wales
-        532|Blaenau Gwent|Wales
-        533|Monmouthshire|Wales
-        534|Torfaen|Wales
-        540|Gwynedd|Wales
-        541|Isle of Anglesey|Wales
-        551|Bridgend|Wales
-        552|Rhondda Cynon Taff|Wales
-        553|Merthyr Tydfil|Wales
-        554|Caerphilly|Wales
-        561|Powys|Wales
-        571|Cardiff|Wales
-        572|Vale of Glamorgan|Wales
-        581|Swansea|Wales
-        582|Neath Port Talbot|Wales
-        601|Western Isles|Scotland
-        602|Orkney Islands|Scotland
-        603|Shetland Islands|Scotland
-        607|Argyll & Bute|Scotland
-        608|West Dunbartonshire|Scotland
-        609|Glasgow|Scotland
-        611|East Dunbartonshire|Scotland
-        612|East Renfrewshire|Scotland
-        613|Inverclyde|Scotland
-        614|Renfrewshire|Scotland
-        615|South Lanarkshire|Scotland
-        616|North Lanarkshire|Scotland
-        617|North Ayrshire|Scotland
-        618|East Ayrshire|Scotland
-        619|South Ayrshire|Scotland
-        620|Edinburgh|Scotland
-        627|East Lothian|Scotland
-        628|Midlothian|Scotland
-        629|West Lothian|Scotland
-        630|Aberdeenshire|Scotland
-        638|Moray|Scotland
-        639|Aberdeen|Scotland
-        640|Dundee|Scotland
-        648|Perth & Kinross|Scotland
-        649|Angus|Scotland
-        650|Fife|Scotland
-        660|Stirling|Scotland
-        668|Clackmannanshire|Scotland
-        669|Falkirk|Scotland
-        670|Highland|Scotland
-        680|Dumfries & Galloway|Scotland
-        690|Scottish Borders|Scotland
-        700|Northern Ireland|Northern Ireland
-        910|Rail (National)|DfT
-        920|Airports (National)|DfT
-        930|Ferry (National)|DfT
-        940|Tram (National)|DfT
-        945|Automated People Mover (National)|DfT
-        970|Northern Ireland Rail|Northern Ireland
-        999|Non-Passenger Stops|None
-        """.trimIndent()
-
     val all: List<AtcoArea> =
-        DATA.lines().map { line ->
-            val parts = line.split('|')
-            AtcoArea(parts[0], parts[1], parts[2])
-        }
+        listOf(
+            AtcoArea("010", "Bristol", "South West"),
+            AtcoArea("017", "South Gloucestershire", "South West"),
+            AtcoArea("018", "Bath & North East Somerset", "South West"),
+            AtcoArea("019", "North Somerset", "South West"),
+            AtcoArea("020", "Bedford", "South East"),
+            AtcoArea("021", "Central Bedfordshire", "South East"),
+            AtcoArea("029", "Luton", "South East"),
+            AtcoArea("030", "West Berkshire", "South East"),
+            AtcoArea("035", "Wokingham", "South East"),
+            AtcoArea("036", "Windsor & Maidenhead", "South East"),
+            AtcoArea("037", "Slough", "South East"),
+            AtcoArea("038", "Bracknell Forest", "South East"),
+            AtcoArea("039", "Reading", "South East"),
+            AtcoArea("040", "Buckinghamshire", "South East"),
+            AtcoArea("049", "Milton Keynes", "South East"),
+            AtcoArea("050", "Cambridgeshire", "East Anglia"),
+            AtcoArea("059", "Peterborough", "East Midlands"),
+            AtcoArea("060", "Cheshire East", "North West"),
+            AtcoArea("061", "Cheshire West & Chester", "North West"),
+            AtcoArea("068", "Halton", "North West"),
+            AtcoArea("069", "Warrington", "North West"),
+            AtcoArea("075", "Hartlepool", "North East"),
+            AtcoArea("076", "Darlington", "North East"),
+            AtcoArea("077", "Stockton-on-Tees", "North East"),
+            AtcoArea("078", "Redcar & Cleveland", "North East"),
+            AtcoArea("079", "Middlesbrough", "North East"),
+            AtcoArea("080", "Cornwall", "South West"),
+            AtcoArea("090", "Cumbria", "North West"),
+            AtcoArea("100", "Derbyshire", "East Midlands"),
+            AtcoArea("109", "Derby", "East Midlands"),
+            AtcoArea("110", "Devon", "South West"),
+            AtcoArea("118", "Plymouth", "South West"),
+            AtcoArea("119", "Torbay", "South West"),
+            AtcoArea("120", "Dorset", "South West"),
+            AtcoArea("128", "Poole", "South West"),
+            AtcoArea("129", "Bournemouth", "South West"),
+            AtcoArea("130", "Durham", "North East"),
+            AtcoArea("140", "East Sussex", "South East"),
+            AtcoArea("149", "Brighton and Hove", "South East"),
+            AtcoArea("150", "Essex", "South East"),
+            AtcoArea("158", "Southend-on-Sea", "South East"),
+            AtcoArea("159", "Thurrock", "South East"),
+            AtcoArea("160", "Gloucestershire", "South West"),
+            AtcoArea("180", "Greater Manchester", "North West"),
+            AtcoArea("190", "Hampshire", "South West"),
+            AtcoArea("198", "Southampton", "South West"),
+            AtcoArea("199", "Portsmouth", "South West"),
+            AtcoArea("200", "Worcestershire", "West Midlands"),
+            AtcoArea("209", "Herefordshire", "West Midlands"),
+            AtcoArea("210", "Hertfordshire", "South East"),
+            AtcoArea("220", "East Riding of Yorkshire", "Yorkshire"),
+            AtcoArea("227", "North Lincolnshire", "East Midlands"),
+            AtcoArea("228", "North East Lincolnshire", "East Midlands"),
+            AtcoArea("229", "Kingston upon Hull", "Yorkshire"),
+            AtcoArea("230", "Isle of Wight", "South East"),
+            AtcoArea("240", "Kent", "South East"),
+            AtcoArea("249", "Medway", "South East"),
+            AtcoArea("250", "Lancashire", "North West"),
+            AtcoArea("258", "Blackburn with Darwen", "North West"),
+            AtcoArea("259", "Blackpool", "North West"),
+            AtcoArea("260", "Leicestershire", "East Midlands"),
+            AtcoArea("268", "Rutland", "East Midlands"),
+            AtcoArea("269", "Leicester", "East Midlands"),
+            AtcoArea("270", "Lincolnshire", "East Midlands"),
+            AtcoArea("280", "Merseyside", "North West"),
+            AtcoArea("290", "Norfolk", "East Anglia"),
+            AtcoArea("300", "West Northamptonshire", "East Midlands"),
+            AtcoArea("305", "North Northamptonshire", "East Midlands"),
+            AtcoArea("310", "Northumberland", "North East"),
+            AtcoArea("320", "North Yorkshire", "Yorkshire"),
+            AtcoArea("329", "York", "Yorkshire"),
+            AtcoArea("330", "Nottinghamshire", "East Midlands"),
+            AtcoArea("339", "Nottingham", "East Midlands"),
+            AtcoArea("340", "Oxfordshire", "South East"),
+            AtcoArea("350", "Shropshire", "West Midlands"),
+            AtcoArea("359", "Telford & Wrekin", "West Midlands"),
+            AtcoArea("360", "Somerset", "South West"),
+            AtcoArea("370", "South Yorkshire", "Yorkshire"),
+            AtcoArea("380", "Staffordshire", "West Midlands"),
+            AtcoArea("389", "Stoke-on-Trent", "West Midlands"),
+            AtcoArea("390", "Suffolk", "East Anglia"),
+            AtcoArea("400", "Surrey", "South East"),
+            AtcoArea("410", "Tyne & Wear", "North East"),
+            AtcoArea("420", "Warwickshire", "West Midlands"),
+            AtcoArea("430", "West Midlands", "West Midlands"),
+            AtcoArea("440", "West Sussex", "South East"),
+            AtcoArea("450", "West Yorkshire", "Yorkshire"),
+            AtcoArea("460", "Wiltshire", "South West"),
+            AtcoArea("468", "Swindon", "South West"),
+            AtcoArea("490", "Greater London", "London"),
+            AtcoArea("511", "Denbighshire", "Wales"),
+            AtcoArea("512", "Flintshire", "Wales"),
+            AtcoArea("513", "Conwy", "Wales"),
+            AtcoArea("514", "Wrexham", "Wales"),
+            AtcoArea("521", "Pembrokeshire", "Wales"),
+            AtcoArea("522", "Carmarthenshire", "Wales"),
+            AtcoArea("523", "Ceredigion", "Wales"),
+            AtcoArea("531", "Newport", "Wales"),
+            AtcoArea("532", "Blaenau Gwent", "Wales"),
+            AtcoArea("533", "Monmouthshire", "Wales"),
+            AtcoArea("534", "Torfaen", "Wales"),
+            AtcoArea("540", "Gwynedd", "Wales"),
+            AtcoArea("541", "Isle of Anglesey", "Wales"),
+            AtcoArea("551", "Bridgend", "Wales"),
+            AtcoArea("552", "Rhondda Cynon Taff", "Wales"),
+            AtcoArea("553", "Merthyr Tydfil", "Wales"),
+            AtcoArea("554", "Caerphilly", "Wales"),
+            AtcoArea("561", "Powys", "Wales"),
+            AtcoArea("571", "Cardiff", "Wales"),
+            AtcoArea("572", "Vale of Glamorgan", "Wales"),
+            AtcoArea("581", "Swansea", "Wales"),
+            AtcoArea("582", "Neath Port Talbot", "Wales"),
+            AtcoArea("601", "Western Isles", "Scotland"),
+            AtcoArea("602", "Orkney Islands", "Scotland"),
+            AtcoArea("603", "Shetland Islands", "Scotland"),
+            AtcoArea("607", "Argyll & Bute", "Scotland"),
+            AtcoArea("608", "West Dunbartonshire", "Scotland"),
+            AtcoArea("609", "Glasgow", "Scotland"),
+            AtcoArea("611", "East Dunbartonshire", "Scotland"),
+            AtcoArea("612", "East Renfrewshire", "Scotland"),
+            AtcoArea("613", "Inverclyde", "Scotland"),
+            AtcoArea("614", "Renfrewshire", "Scotland"),
+            AtcoArea("615", "South Lanarkshire", "Scotland"),
+            AtcoArea("616", "North Lanarkshire", "Scotland"),
+            AtcoArea("617", "North Ayrshire", "Scotland"),
+            AtcoArea("618", "East Ayrshire", "Scotland"),
+            AtcoArea("619", "South Ayrshire", "Scotland"),
+            AtcoArea("620", "Edinburgh", "Scotland"),
+            AtcoArea("627", "East Lothian", "Scotland"),
+            AtcoArea("628", "Midlothian", "Scotland"),
+            AtcoArea("629", "West Lothian", "Scotland"),
+            AtcoArea("630", "Aberdeenshire", "Scotland"),
+            AtcoArea("638", "Moray", "Scotland"),
+            AtcoArea("639", "Aberdeen", "Scotland"),
+            AtcoArea("640", "Dundee", "Scotland"),
+            AtcoArea("648", "Perth & Kinross", "Scotland"),
+            AtcoArea("649", "Angus", "Scotland"),
+            AtcoArea("650", "Fife", "Scotland"),
+            AtcoArea("660", "Stirling", "Scotland"),
+            AtcoArea("668", "Clackmannanshire", "Scotland"),
+            AtcoArea("669", "Falkirk", "Scotland"),
+            AtcoArea("670", "Highland", "Scotland"),
+            AtcoArea("680", "Dumfries & Galloway", "Scotland"),
+            AtcoArea("690", "Scottish Borders", "Scotland"),
+            AtcoArea("700", "Northern Ireland", "Northern Ireland"),
+            AtcoArea("910", "Rail (National)", "DfT"),
+            AtcoArea("920", "Airports (National)", "DfT"),
+            AtcoArea("930", "Ferry (National)", "DfT"),
+            AtcoArea("940", "Tram (National)", "DfT"),
+            AtcoArea("945", "Automated People Mover (National)", "DfT"),
+            AtcoArea("970", "Northern Ireland Rail", "Northern Ireland"),
+            AtcoArea("999", "Non-Passenger Stops", "None"),
+        )
 }

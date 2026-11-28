@@ -133,6 +133,7 @@ fun latestLiveEpoch(arrivals: List<ArrivalInfo>): Long? =
         }
         .maxOrNull()
 
+/** Cached snapshot of one stop; [fetchedAt] lets callers label stale boards. */
 data class StopArrivals(
     val stopName: String,
     val notice: String?,
@@ -140,6 +141,7 @@ data class StopArrivals(
     val fetchedAt: Long,
 )
 
+/** Live vehicle with endpoints retained so the map can colour by route. */
 data class BusOnMap(
     val vehicleId: String,
     val latitude: Double,

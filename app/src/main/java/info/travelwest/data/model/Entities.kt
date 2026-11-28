@@ -17,6 +17,7 @@ data class StopPointEntity(
 )
 
 @Entity(tableName = "favourites")
+/** Explicit sort order keeps drag reordering across restarts. */
 data class FavouriteStopEntity(
     @PrimaryKey val atcoCode: String,
     val sortOrder: Int,

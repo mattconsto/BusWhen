@@ -35,7 +35,7 @@ interface RouteApiService {
     }
 }
 
-/** Live timetable data on the jp-api host. */
+/** Published timetable feed, separate from live predictions. */
 interface TimetableApiService {
     @GET("api/bods/timetables/stop/{atcoCode}")
     suspend fun getStopTimetable(
