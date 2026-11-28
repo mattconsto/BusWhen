@@ -38,10 +38,12 @@ import androidx.compose.ui.unit.dp
 import info.travelwest.AppConstants
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.ui.MainViewModel
+import info.travelwest.ui.components.LoadVisibleStopLines
 import info.travelwest.ui.components.MapData
 import info.travelwest.ui.components.MapInteractionCallbacks
 import info.travelwest.ui.components.MapViewOptions
 import info.travelwest.ui.components.OsmMapView
+import info.travelwest.ui.components.StopRoutePills
 import info.travelwest.ui.theme.rememberAppColorTheme
 import info.travelwest.ui.util.LocationHelper
 import info.travelwest.ui.util.LocationTracker
@@ -157,7 +159,7 @@ fun MapScreen(
                     viewModel.search(query)
                 },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search stop name or code") },
+                placeholder = { Text("Search bus stop") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 colors =
@@ -175,26 +177,36 @@ fun MapScreen(
             )
             if (state.searchResults.isNotEmpty()) {
                 androidx.compose.material3.Card(modifier = Modifier.fillMaxWidth()) {
+                    val searchListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    LoadVisibleStopLines(searchListState, state.searchResults.map { it.atcoCode }, viewModel)
                     LazyColumn(
+                        state = searchListState,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 280.dp),
                     ) {
                         items(state.searchResults) { stop ->
-                            androidx.compose.material3.TextButton(
-                                onClick = {
-                                    center = GeoPoint(stop.latitude, stop.longitude)
-                                    viewModel.saveMainMapCamera(stop.latitude, stop.longitude, initialZoom)
-                                    viewModel.clearSearch()
-                                    searchText = ""
-                                    onOpenStop(stop.atcoCode)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = stopDisplayName(stop),
+                            Column(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        center = GeoPoint(stop.latitude, stop.longitude)
+                                        viewModel.saveMainMapCamera(stop.latitude, stop.longitude, initialZoom)
+                                        viewModel.clearSearch()
+                                        searchText = ""
+                                        onOpenStop(stop.atcoCode)
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stopDisplayName(stop),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                StopRoutePills(
+                                    state.stopLines[stop.atcoCode].orEmpty(),
+                                    startPadding = 16.dp,
+                                    topPadding = (-2).dp,
                                 )
                             }
                         }
@@ -236,39 +248,52 @@ fun MapScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(
-                        stopsInCluster.sortedWith(
-                            compareByDescending<info.travelwest.data.model.StopPointEntity> {
-                                it.atcoCode in state.favouriteCodes
-                            }.then(naturalStopOrder),
-                        ),
-                    ) { stop ->
+                val clusterList =
+                    stopsInCluster.sortedWith(
+                        compareByDescending<info.travelwest.data.model.StopPointEntity> {
+                            it.atcoCode in state.favouriteCodes
+                        }.then(naturalStopOrder),
+                    )
+                val clusterListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                LoadVisibleStopLines(clusterListState, clusterList.map { it.atcoCode }, viewModel)
+                LazyColumn(
+                    state = clusterListState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+                ) {
+                    items(clusterList) { stop ->
                         val isFavourite = stop.atcoCode in state.favouriteCodes
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                clusterStops = null
-                                onOpenStop(stop.atcoCode)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    clusterStops = null
+                                    onOpenStop(stop.atcoCode)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (isFavourite) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "Favourite stop",
-                                        tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
-                                        modifier = Modifier.padding(end = 8.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (isFavourite) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = "Favourite stop",
+                                            tint = androidx.compose.ui.graphics.Color(0xFFF9A825),
+                                            modifier = Modifier.padding(end = 8.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = stopDisplayName(stop),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
-                                Text(
-                                    text = stopDisplayName(stop),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
                             }
+                            StopRoutePills(
+                                state.stopLines[stop.atcoCode].orEmpty(),
+                                startPadding = 16.dp,
+                                topPadding = (-2).dp,
+                            )
                         }
                     }
                 }

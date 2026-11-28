@@ -309,6 +309,7 @@ data class WidgetConfig(
     val opacity: Int,
     val loop: Boolean = true,
     val index: Int = 0,
+    val routeFilter: Set<String> = emptySet(),
 )
 
 /**
@@ -350,6 +351,18 @@ class WidgetPreferences(private val context: Context) {
 
     suspend fun getLoopForWidget(appWidgetId: Int): Boolean = loopForWidget(appWidgetId).first()
 
+    /** Empty means show every route; otherwise only these line numbers are displayed. */
+    suspend fun getRouteFilter(appWidgetId: Int): Set<String> =
+        context.widgetDataStore.data
+            .map { prefs ->
+                prefs[stringPreferencesKey(routeFilterKey(appWidgetId))]
+                    ?.split(',')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
+                    ?: emptySet()
+            }.first()
+
     suspend fun saveWidgetConfig(
         appWidgetId: Int,
         config: WidgetConfig,
@@ -360,6 +373,7 @@ class WidgetPreferences(private val context: Context) {
             it[intPreferencesKey(opacityKey(appWidgetId))] = config.opacity
             it[booleanPreferencesKey(loopKey(appWidgetId))] = config.loop
             it[intPreferencesKey(indexKey(appWidgetId))] = config.index
+            it[stringPreferencesKey(routeFilterKey(appWidgetId))] = config.routeFilter.joinToString(",")
         }
     }
 
@@ -370,6 +384,7 @@ class WidgetPreferences(private val context: Context) {
             it.remove(intPreferencesKey(opacityKey(appWidgetId)))
             it.remove(booleanPreferencesKey(loopKey(appWidgetId)))
             it.remove(intPreferencesKey(indexKey(appWidgetId)))
+            it.remove(stringPreferencesKey(routeFilterKey(appWidgetId)))
         }
     }
 
@@ -382,4 +397,6 @@ class WidgetPreferences(private val context: Context) {
     private fun loopKey(id: Int) = "widget_loop_$id"
 
     private fun indexKey(id: Int) = "widget_index_$id"
+
+    private fun routeFilterKey(id: Int) = "widget_route_filter_$id"
 }

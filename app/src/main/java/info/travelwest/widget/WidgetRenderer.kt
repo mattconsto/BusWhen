@@ -91,13 +91,15 @@ internal object WidgetRenderer {
             val stops = preferences.getStopIds(id)
             val index = preferences.getCurrentIndex(id).coerceIn(0, (stops.size - 1).coerceAtLeast(0))
             val currentCode = stops.getOrNull(index)
+            val routeFilter = preferences.getRouteFilter(id)
             val board =
                 currentCode?.let { repository.cachedBoard(it, todayOnly = true) }?.let { raw ->
                     raw.copy(
                         arrivals =
                             raw.arrivals.filter { arrival ->
                                 (showCancelled || !arrival.isCancelled) &&
-                                    (showTerminating || !arrival.terminatesHere)
+                                    (showTerminating || !arrival.terminatesHere) &&
+                                    (routeFilter.isEmpty() || arrival.lineName in routeFilter)
                             },
                     )
                 }

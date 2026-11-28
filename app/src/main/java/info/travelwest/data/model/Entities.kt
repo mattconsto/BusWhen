@@ -2,8 +2,10 @@ package info.travelwest.data.model
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /** A single NaPTAN bus stop cached locally. */
+@Serializable
 @Entity(tableName = "stop_points")
 data class StopPointEntity(
     @PrimaryKey val atcoCode: String,
@@ -56,5 +58,13 @@ data class TimetabledArrivalEntity(
 data class StopNoticeEntity(
     val stopCode: String,
     val notice: String,
+    val fetchedAt: Long,
+)
+
+/** JSON blob for a slow-changing API response, keyed by kind and stop/service code. */
+@Entity(tableName = "api_cache")
+data class ApiCacheEntity(
+    @PrimaryKey val key: String,
+    val json: String,
     val fetchedAt: Long,
 )

@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import info.travelwest.data.model.ApiCacheEntity
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.FavouriteStopEntity
 import info.travelwest.data.model.StopNoticeEntity
@@ -18,6 +19,7 @@ import info.travelwest.data.model.TimetabledArrivalEntity
         ArrivalEntity::class,
         StopNoticeEntity::class,
         TimetabledArrivalEntity::class,
+        ApiCacheEntity::class,
     ],
     version = 1,
     exportSchema = false,
@@ -30,6 +32,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun arrivalDao(): ArrivalDao
 
     abstract fun timetabledArrivalDao(): TimetabledArrivalDao
+
+    abstract fun apiCacheDao(): ApiCacheDao
 
     companion object {
         @Volatile

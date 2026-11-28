@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.ui.MainViewModel
+import info.travelwest.ui.components.LoadVisibleStopLines
+import info.travelwest.ui.components.StopRoutePills
 import info.travelwest.ui.util.stopDisplayName
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -67,6 +69,7 @@ fun FavouritesScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         } else {
+            LoadVisibleStopLines(listState, ordered.map { it.atcoCode }, viewModel)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -91,33 +94,36 @@ fun FavouritesScreen(
                                     defaultElevation = elevation,
                                 ),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DragIndicator,
-                                    contentDescription = "Drag to reorder",
-                                    modifier = handleModifier,
-                                )
-                                androidx.compose.material3.TextButton(
-                                    onClick = { onOpenStop(stop.atcoCode) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = stopDisplayName(stop),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Start,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragIndicator,
+                                        contentDescription = "Drag to reorder",
+                                        modifier = handleModifier,
                                     )
+                                    androidx.compose.material3.TextButton(
+                                        onClick = { onOpenStop(stop.atcoCode) },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            text = stopDisplayName(stop),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Start,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        ordered = ordered.filterNot { it.atcoCode == stop.atcoCode }
+                                        viewModel.toggleFavourite(stop.atcoCode)
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove favourite")
+                                    }
                                 }
-                                IconButton(onClick = {
-                                    ordered = ordered.filterNot { it.atcoCode == stop.atcoCode }
-                                    viewModel.toggleFavourite(stop.atcoCode)
-                                }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Remove favourite")
-                                }
+                                StopRoutePills(
+                                    state.stopLines[stop.atcoCode].orEmpty(),
+                                    topPadding = (-2).dp,
+                                )
                             }
                         }
                     }

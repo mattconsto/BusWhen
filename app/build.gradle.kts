@@ -58,7 +58,13 @@ android {
 
     testOptions {
         unitTests.all {
-            it.maxHeapSize = "512m"
+            it.maxHeapSize = "1g"
+            // Independent JUnit4 classes run in parallel worker forks; cap to avoid
+            // memory pressure on CI and laptops.
+            it.maxParallelForks =
+                (Runtime.getRuntime().availableProcessors() / 2)
+                    .coerceAtLeast(1)
+                    .coerceAtMost(4)
         }
     }
 }

@@ -9,18 +9,38 @@ import info.travelwest.data.model.StopPointEntity
  * A terminus has no future stops to catch, so it is left out entirely.
  * Returns positions into [routes] so the caller can keep using the full route list.
  */
-internal fun routeChipIndices(routes: List<RouteInfo>): List<Int> {
+internal fun routeChipIndices(
+    routes: List<RouteInfo>,
+    currentStopCode: String,
+): List<Int> {
     val seen = mutableSetOf<Pair<String, List<String>>>()
-    return routes.indices.filter { index ->
-        val route = routes[index]
-        route.futureStops.isNotEmpty() && seen.add(route.lineName to route.allStopCodes)
-    }
+    return routes.indices
+        .filter { index ->
+            val route = routes[index]
+            route.futureStops.isNotEmpty() && seen.add(route.lineName to route.allStopCodes)
+        }
+        .sortedWith { a, b ->
+            val aRoute = routes[a]
+            val bRoute = routes[b]
+            naturalCompare(
+                routeChipLabel(aRoute, routes.filter { it.lineName == aRoute.lineName }, currentStopCode),
+                routeChipLabel(bRoute, routes.filter { it.lineName == bRoute.lineName }, currentStopCode),
+            ).takeIf { it != 0 } ?: a.compareTo(b)
+        }
 }
 
-private fun stopLabel(stop: StopPointEntity?): String? {
+/** Direction is only useful when another candidate shares the stop's name. */
+private fun stopLabel(
+    stop: StopPointEntity?,
+    peers: List<StopPointEntity?> = emptyList(),
+): String? {
     val name = stop?.commonName?.trim().takeUnless { it.isNullOrBlank() } ?: return null
     val indicator = stop?.indicator?.trim().takeUnless { it.isNullOrBlank() }
-    return if (indicator != null) "$name ($indicator)" else name
+    val ambiguous =
+        peers.any { peer ->
+            peer != null && peer.atcoCode != stop?.atcoCode && peer.commonName.trim() == name
+        }
+    return if (indicator != null && ambiguous) "$name ($indicator)" else name
 }
 
 private fun stopsAfter(
@@ -39,18 +59,10 @@ private fun stopsBefore(
     return if (index >= 0) route.allStops.take(index) else emptyList()
 }
 
-private fun firstDivergent(
-    lists: List<List<StopPointEntity>>,
-    targetIndex: Int,
-): StopPointEntity? {
-    val longest = lists.maxOfOrNull { it.size }
-    return if (longest == null) {
-        null
-    } else {
-        (0 until longest).firstNotNullOfOrNull { i ->
-            val codes = lists.map { it.getOrNull(i)?.atcoCode }
-            if (codes.distinct().size > 1) lists[targetIndex].getOrNull(i) else null
-        }
+private fun firstDivergentIndex(lists: List<List<StopPointEntity>>): Int? {
+    val longest = lists.maxOfOrNull { it.size } ?: return null
+    return (0 until longest).firstOrNull { i ->
+        lists.map { it.getOrNull(i)?.atcoCode }.distinct().size > 1
     }
 }
 
@@ -102,10 +114,11 @@ private fun terminusLabel(
     line: String,
 ): String? {
     if (route.isLoop) return null
-    val destinations = group.map { stopLabel(it.allStops.lastOrNull()) }
+    val lastStops = group.map { it.allStops.lastOrNull() }
+    val destinations = lastStops.map { stopLabel(it, lastStops) }
     val label =
         if (destinations.distinct().size > 1) {
-            stopLabel(route.allStops.lastOrNull()) ?: route.destination
+            stopLabel(route.allStops.lastOrNull(), lastStops) ?: route.destination
         } else {
             null
         }
@@ -122,7 +135,9 @@ private fun viaLabel(
     line: String,
 ): String? {
     if (after.map { stops -> stops.map { it.atcoCode } }.distinct().size <= 1) return null
-    val label = stopLabel(firstDivergent(after, targetIndex))
+    val candidates =
+        firstDivergentIndex(after)?.let { index -> after.map { it.getOrNull(index) } }
+    val label = candidates?.let { stopLabel(it.getOrNull(targetIndex), it) }
     return if (label.isNullOrBlank()) line else "$line - via $label"
 }
 
@@ -132,13 +147,17 @@ private fun fromOrViaLabel(
     line: String,
 ): String? {
     if (before.map { stops -> stops.map { it.atcoCode } }.distinct().size <= 1) return null
-    val starts = before.map { stopLabel(it.firstOrNull()) }
+    val firstStops = before.map { it.firstOrNull() }
+    val starts = firstStops.map { stopLabel(it, firstStops) }
     val distinctStarts = starts.distinct().size > 1
     val label =
         if (distinctStarts) {
-            stopLabel(before[targetIndex].firstOrNull())
+            stopLabel(firstStops.getOrNull(targetIndex), firstStops)
         } else {
-            stopLabel(firstDivergent(before, targetIndex))
+            firstDivergentIndex(before)?.let { index ->
+                val candidates = before.map { it.getOrNull(index) }
+                stopLabel(candidates.getOrNull(targetIndex), candidates)
+            }
         }
     val prefix = if (distinctStarts) "from" else "via"
     return if (label.isNullOrBlank()) line else "$line - $prefix $label"

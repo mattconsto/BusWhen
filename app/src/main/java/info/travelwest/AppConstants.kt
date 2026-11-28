@@ -91,10 +91,10 @@ object AppConstants {
     const val MAP_ANIMATION_MS = 700L
     const val FOLLOW_SUPPRESS_MS = 800L
 
-    /** Slow-changing feeds are cached; live RTI is only deduped across near-simultaneous callers. */
-    const val ROUTE_CACHE_TTL_MS = 24L * 60 * 60 * 1000
-    const val TIMETABLE_CACHE_TTL_MS = 12L * 60 * 60 * 1000
+    /** Slow-changing metadata is cached for a day; live RTI is only deduped briefly. */
+    const val METADATA_CACHE_TTL_MS = 24L * 60 * 60 * 1000
     const val RTI_DEDUPE_WINDOW_MS = 30_000L
+    const val METADATA_CONCURRENCY = 2
 
     /** Background cadence. */
     const val CLOCK_TICK_MS = 10_000L

@@ -50,6 +50,7 @@ data class MainUiState(
     val lastLiveArrivalEpoch: Long? = null,
     val favouriteCodes: Set<String> = emptySet(),
     val favouriteStops: List<StopPointEntity> = emptyList(),
+    val stopLines: Map<String, List<String>> = emptyMap(),
     val isLoadingBoard: Boolean = false,
     val error: String? = null,
     val statusMessage: String? = null,
@@ -63,6 +64,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appPreferences = AppGraph.appPreferences(application)
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    private val lineJobs = mutableMapOf<String, Job>()
+
+    /** Loads line numbers only for stops a screen is about to show. */
+    val ensureStopLines: (List<String>) -> Unit = { codes ->
+        codes
+            .distinct()
+            .filterNot { _uiState.value.stopLines.containsKey(it) }
+            .filterNot { lineJobs[it]?.isActive == true }
+            .forEach { code ->
+                lineJobs[code] =
+                    viewModelScope.launch {
+                        val lines = runCatching { repository.getStopLines(code) }.getOrDefault(emptyList())
+                        _uiState.update { it.copy(stopLines = it.stopLines + (code to lines)) }
+                        lineJobs.remove(code)
+                    }
+            }
+    }
 
     val pendingLargeDownloadBytes: StateFlow<Long?> =
         appPreferences.pendingLargeDownloadBytes.stateIn(

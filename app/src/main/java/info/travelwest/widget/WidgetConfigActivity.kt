@@ -20,10 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import info.travelwest.data.local.WidgetConfig
 import info.travelwest.data.model.StopArrivals
 import info.travelwest.data.model.StopPointEntity
 import info.travelwest.data.repository.AppGraph
+import info.travelwest.ui.components.StopRoutePills
 import info.travelwest.ui.theme.TravelWestTheme
 import info.travelwest.ui.util.naturalStopOrder
 import info.travelwest.ui.util.stopDisplayName
@@ -87,13 +89,19 @@ class WidgetConfigActivity : ComponentActivity() {
                 ConfigScreen(
                     appWidgetId = appWidgetId,
                     onCancel = { finish() },
-                    onSave = { stopIds, colorMode, opacity, loop ->
+                    onSave = { stopIds, colorMode, opacity, loop, routeFilter, linesByStop ->
                         // Saving must survive the screen leaving composition, so use Activity scope.
                         lifecycleScopeLaunch {
                             val preferences = AppGraph.widgetPreferences(this@WidgetConfigActivity)
                             preferences.saveWidgetConfig(
                                 appWidgetId,
-                                WidgetConfig(stopIds, colorMode, opacity, loop),
+                                WidgetConfig(
+                                    stopIds,
+                                    colorMode,
+                                    opacity,
+                                    loop,
+                                    routeFilter = reconcileRouteFilter(routeFilter, stopIds, linesByStop),
+                                ),
                             )
                             TravelWestWidgetUpdater.update(this@WidgetConfigActivity, appWidgetId)
                             setResult(
@@ -118,7 +126,7 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun ConfigScreen(
     appWidgetId: Int,
     onCancel: () -> Unit,
-    onSave: (List<String>, String, Int, Boolean) -> Unit,
+    onSave: (List<String>, String, Int, Boolean, Set<String>, Map<String, List<String>>) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var favourites by remember { mutableStateOf<List<StopPointEntity>>(emptyList()) }
@@ -132,6 +140,10 @@ private fun ConfigScreen(
     var previewBoard by remember { mutableStateOf<StopArrivals?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var batteryRestricted by remember { mutableStateOf(false) }
+    var routeFilter by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var stopLines by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var previewIndex by remember { mutableIntStateOf(0) }
+    var refreshPreview by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         batteryRestricted = !PowerSettingsLauncher.isExempt(context)
         val repository = AppGraph.repository(context)
@@ -156,14 +168,32 @@ private fun ConfigScreen(
             }
         opacity = preferences.getOpacity(appWidgetId).coerceIn(0, 100)
         loop = preferences.getLoopForWidget(appWidgetId)
+        routeFilter = preferences.getRouteFilter(appWidgetId)
         isLoading = false
     }
 
-    LaunchedEffect(selected.firstOrNull()) {
-        val code = selected.firstOrNull()
+    LaunchedEffect(selected, previewIndex, refreshPreview) {
+        val code = selected.getOrNull(previewIndex)
         previewBoard =
             code?.let { stopCode ->
-                runCatching { AppGraph.repository(context).cachedBoard(stopCode, todayOnly = true) }.getOrNull()
+                runCatching {
+                    if (refreshPreview > 0) {
+                        AppGraph.repository(context).refreshArrivals(stopCode, force = true)
+                    }
+                    AppGraph.repository(context).cachedBoard(stopCode, todayOnly = true)
+                }.getOrNull()
+            }
+    }
+
+    LaunchedEffect(selected, stopLines) {
+        routeFilter = reconcileRouteFilter(routeFilter, selected, stopLines)
+    }
+
+    LaunchedEffect(selected) {
+        val repository = AppGraph.repository(context)
+        stopLines =
+            selected.distinct().associateWith { code ->
+                runCatching { repository.getStopLines(code) }.getOrDefault(emptyList())
             }
     }
 
@@ -201,7 +231,7 @@ private fun ConfigScreen(
                         shape = CircleShape,
                     ) { Text("Cancel") }
                     Button(
-                        onClick = { onSave(selected, colorMode, opacity, loop) },
+                        onClick = { onSave(selected, colorMode, opacity, loop, routeFilter, stopLines) },
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = CircleShape,
                     ) { Text("Save") }
@@ -217,12 +247,37 @@ private fun ConfigScreen(
             item {
                 PreviewCard(
                     WidgetPreviewState(
-                        stop = knownStops[selected.firstOrNull()],
-                        board = previewBoard,
+                        stop = knownStops[selected.getOrNull(previewIndex)],
+                        board =
+                            previewBoard?.let { raw ->
+                                raw.copy(
+                                    arrivals =
+                                        raw.arrivals.filter {
+                                            routeFilter.isEmpty() || it.lineName in routeFilter
+                                        },
+                                )
+                            },
                         colorMode = colorMode,
                         opacity = opacity,
-                        canGoPrev = loop && selected.size > 1,
-                        canGoNext = selected.size > 1,
+                        canGoPrev = selected.size > 1 && (loop || previewIndex > 0),
+                        canGoNext = selected.size > 1 && (loop || previewIndex < selected.lastIndex),
+                        onPrev = {
+                            previewIndex =
+                                if (loop) {
+                                    (previewIndex - 1 + selected.size) % selected.size
+                                } else {
+                                    (previewIndex - 1).coerceAtLeast(0)
+                                }
+                        },
+                        onNext = {
+                            previewIndex =
+                                if (loop) {
+                                    (previewIndex + 1) % selected.size
+                                } else {
+                                    (previewIndex + 1).coerceAtMost(selected.lastIndex)
+                                }
+                        },
+                        onRefresh = { refreshPreview++ },
                     ),
                 )
             }
@@ -255,9 +310,7 @@ private fun ConfigScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                                 Text(
-                                    text =
-                                        "Power saving can stop background updates. Tap to open " +
-                                            "this app's battery settings and choose Unrestricted.",
+                                    text = "Power saving can stop updates. Tap to set this app to Unrestricted.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
@@ -295,6 +348,7 @@ private fun ConfigScreen(
                             { from: Int, to: Int ->
                                 selected = selected.toMutableList().apply { add(to, removeAt(from)) }
                             },
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) { _, code, isDragging ->
                             val stop = knownStops[code]
                             ReorderableItem(Modifier) {
@@ -305,25 +359,33 @@ private fun ConfigScreen(
                                             defaultElevation = if (isDragging) 8.dp else 0.dp,
                                         ),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.DragIndicator,
-                                            contentDescription = "Drag to reorder",
-                                            modifier = Modifier.draggableHandle(),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = stop?.let { stopDisplayName(it) } ?: code,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        IconButton(onClick = { selected = selected.filterNot { it == code } }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Remove stop")
+                                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.DragIndicator,
+                                                contentDescription = "Drag to reorder",
+                                                modifier = Modifier.draggableHandle(),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = stop?.let { stopDisplayName(it) } ?: code,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            IconButton(onClick = { selected = selected.filterNot { it == code } }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove stop")
+                                            }
                                         }
+                                        StopRoutePills(
+                                            lines = stopLines[code].orEmpty(),
+                                            selected = routeFilter,
+                                            onClick = { line ->
+                                                routeFilter =
+                                                    if (line in routeFilter) routeFilter - line else routeFilter + line
+                                            },
+                                            topPadding = (-2).dp,
+                                        )
                                     }
                                 }
                             }
@@ -337,7 +399,7 @@ private fun ConfigScreen(
                         value = query,
                         onValueChange = { query = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search stop name or code") },
+                        placeholder = { Text("Search bus stop") },
                         singleLine = true,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -348,34 +410,61 @@ private fun ConfigScreen(
                     if (candidates.isEmpty() && query.isNotBlank()) {
                         Text("No stops found.", style = MaterialTheme.typography.bodySmall)
                     } else if (candidates.isNotEmpty()) {
-                        Column(
+                        val candidateCodes = candidates.map { it.atcoCode }
+                        val candidateListState = rememberLazyListState()
+                        val visibleCodes by remember(candidateCodes) {
+                            derivedStateOf {
+                                val first = candidateListState.firstVisibleItemIndex
+                                val end = (first + 8).coerceAtMost(candidateCodes.lastIndex)
+                                (first..end).mapNotNull { candidateCodes.getOrNull(it) }
+                            }
+                        }
+                        LaunchedEffect(visibleCodes.joinToString(",")) {
+                            val missing = visibleCodes.distinct().filterNot { stopLines.containsKey(it) }
+                            if (missing.isNotEmpty()) {
+                                val repository = AppGraph.repository(context)
+                                stopLines =
+                                    stopLines +
+                                    missing.associateWith { code ->
+                                        runCatching { repository.getStopLines(code) }.getOrDefault(emptyList())
+                                    }
+                            }
+                        }
+                        LazyColumn(
+                            state = candidateListState,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 240.dp)
-                                    .verticalScroll(rememberScrollState()),
+                                    .heightIn(max = 240.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            candidates.forEach { stop ->
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                selected = selected + stop.atcoCode
-                                                query = ""
-                                            }
-                                            .padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = stopDisplayName(stop),
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                            items(candidates) { stop ->
+                                Column {
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    selected = selected + stop.atcoCode
+                                                    query = ""
+                                                }
+                                                .padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stopDisplayName(stop),
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Icon(Icons.Default.Add, contentDescription = "Add stop")
+                                    }
+                                    StopRoutePills(
+                                        lines = stopLines[stop.atcoCode].orEmpty(),
+                                        startPadding = 8.dp,
+                                        topPadding = (-2).dp,
                                     )
-                                    Icon(Icons.Default.Add, contentDescription = "Add stop")
                                 }
                             }
                         }
@@ -409,4 +498,7 @@ internal data class WidgetPreviewState(
     val opacity: Int,
     val canGoPrev: Boolean,
     val canGoNext: Boolean,
+    val onPrev: () -> Unit,
+    val onNext: () -> Unit,
+    val onRefresh: () -> Unit,
 )

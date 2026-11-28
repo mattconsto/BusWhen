@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import info.travelwest.data.model.ApiCacheEntity
 import info.travelwest.data.model.ArrivalEntity
 import info.travelwest.data.model.FavouriteStopEntity
 import info.travelwest.data.model.StopNoticeEntity
@@ -129,4 +130,17 @@ interface ArrivalDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotice(notice: StopNoticeEntity)
+}
+
+/** Slow-changing API responses kept for a day so lists need no network calls. */
+@Dao
+interface ApiCacheDao {
+    @Query("SELECT * FROM api_cache WHERE key = :key")
+    suspend fun get(key: String): ApiCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entry: ApiCacheEntity)
+
+    @Query("DELETE FROM api_cache WHERE fetchedAt < :before")
+    suspend fun deleteExpired(before: Long)
 }

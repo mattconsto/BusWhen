@@ -47,9 +47,11 @@ data class TimetableEntryDto(
 )
 
 /** Decoded polyline point in WGS84 degrees. */
+@Serializable
 data class MapPoint(val latitude: Double, val longitude: Double)
 
 /** A scheduled route through the selected stop, with its remaining stops and geometry. */
+@Serializable
 data class RouteInfo(
     val lineName: String,
     val direction: String,
@@ -91,4 +93,5 @@ fun ArrivalInfo.withTimetableDestination(
 }
 
 /** Routes through one stop, kept together for label disambiguation. */
+@Serializable
 data class RouteData(val routes: List<RouteInfo>)
